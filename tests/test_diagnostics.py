@@ -69,6 +69,8 @@ def test_validation_warns_when_a_flight_imports_duckdb_without_installing_it(
     ("duckdb==2.0.0\n", True),
     ("DuckDB == 2.0  # old pin\npytz>=2024.1\n", True),
     ("duckdb===2.0.0\n", True),
+    ("duckdb==2.0.0 \\\n    --hash=sha256:00ff\npytz==2026.6 --hash=sha256:11ee\n", True),
+    ("duckdb===2.0\n", False),
     ("duckdb==2.0.1\n", False),
     ("duckdb==1.5.6\n", False),
     ("duckdb==2.0.*\n", False),

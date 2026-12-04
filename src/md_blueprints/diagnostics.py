@@ -118,10 +118,25 @@ REFUSED_DUCKDB_VERSIONS = (Version("2.0.0"),)
 FLIGHT_DUCKDB_VERSION = "1.5.6"
 
 
-def _refused_duckdb_pin(text: str) -> str | None:
-    """The duckdb version a requirements file pins exactly when MotherDuck refuses that client, else None."""
+def _requirement_lines(text: str) -> list[str]:
+    """Logical requirement lines: continuations joined, comments and per-requirement options such as --hash removed."""
+    lines: list[str] = []
+    pending = ""
     for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
+        line = raw.split("#", 1)[0].rstrip()
+        if line.endswith("\\"):
+            pending += line[:-1] + " "
+            continue
+        lines.append(pending + line)
+        pending = ""
+    if pending:
+        lines.append(pending)
+    return [re.split(r"\s+--?[A-Za-z]", line.strip(), maxsplit=1)[0].strip() for line in lines]
+
+
+def _refused_duckdb_pin(text: str) -> str | None:
+    """The refused duckdb version a requirements file pins exactly, or None when it pins none."""
+    for line in _requirement_lines(text):
         if not line or line.startswith("-"):
             continue
         try:
@@ -131,14 +146,16 @@ def _refused_duckdb_pin(text: str) -> str | None:
         if requirement.name.lower().replace("_", "-") != "duckdb":
             continue
         for specifier in requirement.specifier:
-            if specifier.operator not in {"==", "==="} or specifier.version.endswith(".*"):
-                continue
-            try:
-                pinned = Version(specifier.version)
-            except InvalidVersion:
-                continue
-            if pinned in REFUSED_DUCKDB_VERSIONS:
-                return specifier.version
+            for refused in REFUSED_DUCKDB_VERSIONS:
+                if specifier.operator == "===" and specifier.version == str(refused):
+                    return str(refused)
+                if specifier.operator != "==" or specifier.version.endswith(".*"):
+                    continue
+                try:
+                    if Version(specifier.version) == refused:
+                        return str(refused)
+                except InvalidVersion:
+                    continue
     return None
 
 
