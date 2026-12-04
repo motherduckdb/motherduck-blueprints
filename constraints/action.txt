@@ -3,7 +3,7 @@ pip==26.3
 setuptools==84.2.1
 wheel==0.48.0
 build==1.6.1
-packaging==26.3
+packaging==26.4
 PyYAML==6.0.3
 json5==0.17.3
 duckdb==2.0.1; python_version >= "3.11"
