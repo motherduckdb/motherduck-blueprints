@@ -1,52 +1,44 @@
 ## Highlights
 
-- The local Dive preview's `useSQLQuery` matches the production hook rebuilt on TanStack Query v5, adding `isPending` and `isFetching` and keeping previous rows visible while new SQL loads. [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
-- The starter Dive, scaffolds, and examples show placeholders while `isPending` is true, following MotherDuck's current guidance. [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
-- Blueprints installs MotherDuck CLI `v1.5.6-2026-11-616`, and the Python backend requires DuckDB 1.4 or newer. [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
+- Blueprints supports DuckDB 2.0.1. It installs MotherDuck CLI `v2.0.1-2026-12-84`, which embeds DuckDB 2.0.1, and the action's Python backend, the starter Flight, the scaffolds, and the examples use DuckDB 2.0.1. [#193](https://github.com/motherduckdb/motherduck-blueprints/pull/193), [#194](https://github.com/motherduckdb/motherduck-blueprints/pull/194)
+- `plan` notes when a deploy would make a Guide shared with the organization private, and deploy narrows Guide access before saving content and widens it last. [#193](https://github.com/motherduckdb/motherduck-blueprints/pull/193)
+- `make validate` warns about Flights that pin DuckDB 2.0.0, which MotherDuck refuses. [#193](https://github.com/motherduckdb/motherduck-blueprints/pull/193)
 
-## Upgrading from v0.11.1
+## Upgrading from v0.11.2
 
-v0.11.2 is a patch release. It changes no manifest fields and no deployment behavior, but the local Dive preview now reports query state as production Dives do, and the Python backend requires DuckDB 1.4 or newer. Generated repositories pin exact versions, so the upgrade must name this version explicitly. Workflows that reference the floating `@v0` tag receive the release automatically.
+v0.11.3 is a patch release. It changes no manifest fields. Deploys from the GitHub Action run on DuckDB 2.0.1, and new Flights pin `duckdb==2.0.1`. Existing Flights keep their pins, and MotherDuck still supports DuckDB 1.5.6. Generated repositories pin exact versions, so the upgrade must name this version explicitly. Workflows that reference the floating `@v0` tag receive the release automatically.
 
-1. Run `make upgrade VERSION=0.11.2`.
+1. Run `make upgrade VERSION=0.11.3`.
 2. Run `make install-deploy` to install the pinned MotherDuck CLI.
-3. Run `make sync-preview` to refresh `.dive-preview/`. Until then, `make doctor` reports that the preview support files differ from the installed release.
-4. Run `make validate` and `make preview-smoke` for each package with a Dive. Then open a pull request and review the preview plan before merging.
+3. Run `make validate`. Then open a pull request and review the preview plan before merging.
 
 Review these items in the [Compatibility](#compatibility) section before upgrading:
 
-- Dives that compare `useSQLQuery` `status` with `"idle"` or `"loading"`, or pass transformed rows as `initialData` or `placeholderData` with `select`.
-- Dive source that imports `@tanstack/query-core`.
-- Environments that install `md-blueprints[deploy]` with a `duckdb` version below 1.4.
+- Flights you move to DuckDB 2.0.1 whose SQL uses correlated subqueries such as `EXISTS (...)` or `IN (SELECT ...)`.
+- Scripts that run `motherduck guide init --access` or edit `access` in `guide.metadata.json`.
+- Guides deployed with the default `access: user` that someone shared with the organization in the web app.
 
 ## Features
 
-- The local Dive preview's `useSQLQuery` uses `@tanstack/query-core` 5.101.4 with the same settings that production Dives use. [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
-  - The result adds `isPending` (true until a query has data) and `isFetching` (true while a query runs).
-  - When SQL changes, previous rows remain on screen with `isPlaceholderData` set to true until new rows arrive. Passing `placeholderData: () => undefined` clears them instead.
-  - `initialData` and `placeholderData` accept raw rows, which `select` transforms.
-  - `isLoading` remains available for existing Dives and is true while connecting and during every fetch.
-- The starter Dive, the `make new-dive` and `make new-project` scaffolds, and the `ncs-field-recovery` and `pageviews-weekly-trends` examples show placeholders while `isPending` is true. The `ncs-field-recovery` example dims a section while `isFetching` is true after a filter changes. Existing repositories keep their Dives. [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
+- The action's Python backend installs DuckDB 2.0.1, or 1.5.6 when the action's `python-version` input is 3.10, because DuckDB 2.0.1 needs Python 3.11. The `deploy` extra accepts DuckDB 1.4 to 2.0.1 and excludes 2.0.0. [#193](https://github.com/motherduckdb/motherduck-blueprints/pull/193), [#194](https://github.com/motherduckdb/motherduck-blueprints/pull/194)
+- The starter Flight, the `make new-flight` and `make new-project` scaffolds, and the examples list `duckdb==2.0.1`, and `make validate` suggests that version for a Flight that imports `duckdb` without listing it. [#194](https://github.com/motherduckdb/motherduck-blueprints/pull/194)
+- `make validate` and `doctor` warn about a Flight whose `requirements.txt` pins `duckdb` 2.0.0, including hashed lock files. [#193](https://github.com/motherduckdb/motherduck-blueprints/pull/193)
+- `plan` notes when a deploy would make a Guide private that is shared with the organization. Since MotherDuck release `v2.0.1-2026-12-68`, a Guide's owner can remove organization access without the admin role, so such a deploy succeeds for any owner. [#193](https://github.com/motherduckdb/motherduck-blueprints/pull/193)
 
 ## Bug Fixes
 
-- Dives using `isPending` or `isFetching` now display loading states in the local preview. Before, the preview omitted these fields, so those Dives showed no loading state locally even though they did in MotherDuck. [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
-- When MotherDuck rejects a revoked or expired access token with "Invalid personal access token", Blueprints now identifies which secret to replace, matching its handling of other rejected tokens. Before, the command exited with the raw SQL error. MotherDuck now returns this error immediately instead of retrying. [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
+- Deploy makes a Guide private before it saves new content, and shares it with the organization only after everything else is saved. Before, a deploy that failed after saving content could leave new content shared with the organization while the manifest kept the Guide private. [#193](https://github.com/motherduckdb/motherduck-blueprints/pull/193)
+- When a Flight run fails with `Failed to bind column reference`, Blueprints adds a hint to rewrite the correlated subquery as a join or pin `duckdb==1.5.6` for that Flight. [#194](https://github.com/motherduckdb/motherduck-blueprints/pull/194)
 
 ## Compatibility
 
-- **The local preview's `useSQLQuery` matches production state behavior.** `status` is `pending`, `error`, or `success`, previous rows remain while new SQL loads, and `initialData` and `placeholderData` take raw rows. Production Dives already behave this way. Update Dive code that relies on the previous preview behavior, then run `make sync-preview`. Refer to [preview-usesqlquery-tanstack](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.11.2/docs/breaking-changes.md#preview-usesqlquery-tanstack). [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
-- **Dive source cannot import `@tanstack/query-core`.** The preview installs the package only for `useSQLQuery`. `make preview` and `make preview-smoke` fail with `Dives cannot import "@tanstack/query-core"`, matching production Dives. Use the `useSQLQuery` options and result fields instead. [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
-- **The `deploy` extra requires DuckDB 1.4 or newer.** MotherDuck no longer accepts DuckDB 1.3 clients. Install `duckdb` 1.4 or newer, preferably 1.5.6, in environments that install `md-blueprints[deploy]`. The GitHub Action and the MotherDuck CLI backend are not affected. Refer to [deploy-extra-needs-duckdb-1-4](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.11.2/docs/breaking-changes.md#deploy-extra-needs-duckdb-1-4). [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
-- **The pinned MotherDuck CLI changes.** Blueprints installs `v1.5.6-2026-11-616` instead of `v1.5.6-2026-11-503`. Commands and flags are unchanged, and `dive --help` now states that sharing a Dive does not share the data it reads or the Flights it runs. Run `make install-deploy` after upgrading. [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
+- **New Flights default to DuckDB 2.0.1.** DuckDB 2.0.1 with the MotherDuck extension loaded can fail to plan some queries that combine correlated subqueries, with `INTERNAL Error: Failed to bind column reference`. Rewrite such a subquery as a join, or pin `duckdb==1.5.6` for that Flight. Refer to [flights-default-duckdb-2-0-1](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.11.3/docs/breaking-changes.md#flights-default-duckdb-2-0-1). [#194](https://github.com/motherduckdb/motherduck-blueprints/pull/194)
+- **The pinned MotherDuck CLI changes.** Blueprints installs `v2.0.1-2026-12-84` instead of `v1.5.6-2026-11-616`. A new Guide is private, `guide push` changes sharing only with `--access`, `guide init` no longer takes `--access`, and `guide.metadata.json` no longer records access. Blueprints deploys Guides through SQL, so `access` in `blueprint.yml` still decides who can read a deployed Guide. Run `make install-deploy` after upgrading. Refer to [cli-guide-access-flag](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.11.3/docs/breaking-changes.md#cli-guide-access-flag). [#193](https://github.com/motherduckdb/motherduck-blueprints/pull/193)
+- **Deploy keeps Guide access as the manifest says.** A Guide shared with the organization in the web app becomes private again on the next deploy unless its manifest says `access: organization`. `plan` now shows this before it happens. [#193](https://github.com/motherduckdb/motherduck-blueprints/pull/193)
 
 ## Maintenance
 
-- Documentation and generated repository agent instructions are updated for `useSQLQuery` and Dive data sharing. [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
-  - The [repository reference](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.11.2/docs/repository-reference.md#dives) documents how `useSQLQuery` reports loading states.
-  - The [Dives reference](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.11.2/docs/blueprint-yml-reference.md#dives) recommends sharing a Dive's data and Flights as widely as the Dive and no wider. A Dive with `organization: true` requires shares with `ORGANIZATION` access, because a restricted share cannot be granted to the organization.
-  - The Dives reference also documents the web app's Share Dive dialog, which shows whether viewers can read a Dive's data and, when the Dive is saved, can grant them `READ` on its shares. Share `grants` with `mode: authoritative` revoke those grants on the next deploy.
-- Dependabot keeps `@tanstack/query-core` in `.dive-preview/` at the version that production Dives use, as it does for React, d3, lucide-react, and recharts. [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
-- The package and action pins are updated to 0.11.2. [#185](https://github.com/motherduckdb/motherduck-blueprints/pull/185)
+- The [Guides reference](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.11.3/docs/blueprint-yml-reference.md#guides), the [MotherDuck CLI page](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.11.3/docs/motherduck-cli.md), the setup troubleshooting table, and the agent instructions describe these changes. [#193](https://github.com/motherduckdb/motherduck-blueprints/pull/193), [#194](https://github.com/motherduckdb/motherduck-blueprints/pull/194)
+- The package and action pins are updated to 0.11.3. [#193](https://github.com/motherduckdb/motherduck-blueprints/pull/193)
 
-**Full diff:** https://github.com/motherduckdb/motherduck-blueprints/compare/v0.11.1...v0.11.2
+**Full diff:** https://github.com/motherduckdb/motherduck-blueprints/compare/v0.11.2...v0.11.3

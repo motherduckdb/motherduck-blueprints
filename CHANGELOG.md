@@ -6,6 +6,10 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+## v0.11.3 - 2026-12-04
+
+Patch release that adds DuckDB 2.0.1 support, installs MotherDuck CLI `v2.0.1-2026-12-84`, and keeps Guide access safe during deploys. Existing repositories pin exact versions and require `make upgrade VERSION=0.11.3`, followed by `make install-deploy`. Workflows that reference the floating `@v0` tag receive the release automatically. Refer to the [breaking changes](docs/breaking-changes.md#v0113) and the [v0.11.3 release notes](https://github.com/motherduckdb/motherduck-blueprints/releases/tag/v0.11.3).
+
 - Blueprints installs MotherDuck CLI `v2.0.1-2026-12-84`, the current published CLI release, which embeds DuckDB 2.0.1. MotherDuck supports DuckDB 2.0.1 since release `v2.0.1-2026-12-68`. CLI commands and flags are unchanged except for Guides: a new Guide is private, `guide push` changes sharing only when you pass `--access`, `guide init` no longer takes `--access`, and `guide.metadata.json` no longer records access. Blueprints deploys Guides through SQL, so `access` in `blueprint.yml` keeps deciding who can read a deployed Guide. Run `make install-deploy` after upgrading. Refer to [cli-guide-access-flag](docs/breaking-changes.md#cli-guide-access-flag).
 - Blueprints supports DuckDB 2.0.1. The `deploy` extra accepts it and excludes 2.0.0, which MotherDuck refuses. The action's Python backend installs DuckDB 2.0.1, or 1.5.6 when its `python-version` input is 3.10, because DuckDB 2.0.1 needs Python 3.11. Existing repositories keep their Flights' pins; MotherDuck still supports 1.5.6.
 - The starter Flight, the `make new-flight` and `make new-project` scaffolds, and the examples list `duckdb==2.0.1` in `requirements.txt`, and `make validate` suggests that version for a Flight that imports `duckdb` without listing it.
