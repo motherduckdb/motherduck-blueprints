@@ -428,6 +428,76 @@ def test_guide_deploy_uses_version_metadata_and_access(
     assert "'abc123'" in statement
 
 
+@pytest.mark.parametrize(("current", "desired"), [("organization", "user"), ("user", "organization")])
+def test_guide_deploy_narrows_access_first_and_widens_it_last(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    current: str,
+    desired: str,
+) -> None:
+    deployer = Deployer(Project(FIXTURES / "complex"))
+    calls: list[str] = []
+
+    def fake_sql(statement: str) -> str:
+        calls.append(statement)
+        return ""
+    monkeypatch.setattr(deployer, "_sql", fake_sql)
+    monkeypatch.setattr(
+        deployer,
+        "_query_rows",
+        lambda statement: [("old content", None, "[]", "[]", "Revenue definitions", None, None, current)],
+    )
+    guide_source = tmp_path / "guide.md"
+    guide_source.write_text("# Revenue\n", encoding="utf-8")
+    blueprint = RenderedBlueprint(
+        name="knowledge", title="Knowledge", description="", shares={}, flights={}, dives={}, contexts={},
+    )
+
+    deployer._deploy_guide(
+        blueprint,
+        {"title": "Revenue definitions", "sourcePath": str(guide_source), "access": desired, "references": []},
+        "prod",
+        PlanRecord("knowledge", "guide", "revenue", "Revenue definitions", "update", True, "guide-id"),
+    )
+
+    statement = calls[0]
+    access_at = statement.index("MD_SET_GUIDE_ACCESS")
+    content_at = statement.index("FROM MD_UPDATE_GUIDE(")
+    assert f"\"access\" := '{desired}'" in statement[access_at:]
+    assert (access_at < content_at) is (desired == "user")
+
+
+@pytest.mark.parametrize(("live", "desired", "noted"), [
+    ("organization", "user", True),
+    ("organization", "organization", False),
+    ("user", "user", False),
+])
+def test_guide_plan_notes_when_deploy_makes_a_shared_guide_private(
+    monkeypatch: pytest.MonkeyPatch, live: str, desired: str, noted: bool,
+) -> None:
+    deployer = Deployer(Project(FIXTURES / "complex"))
+    guide_id = "00000000-0000-0000-0000-000000000042"
+    blueprint = RenderedBlueprint(
+        name="knowledge", title="Knowledge", description="", shares={}, flights={}, dives={}, contexts={},
+    )
+
+    def query_rows(statement: str) -> list[tuple[object, ...]]:
+        if "SELECT access FROM MD_GET_GUIDE" in statement:
+            assert guide_id in statement
+            return [(live,)]
+        return [(guide_id, "deployer")]
+    monkeypatch.setattr(deployer, "_query_rows", query_rows)
+    monkeypatch.setattr(deployer, "_list_guide_ids", lambda title, topic: [guide_id])
+
+    for guide in (
+        {"title": "Revenue definitions", "deploy": True, "access": desired, "sourcePath": "guide.md"},
+        {"title": "Revenue definitions", "deploy": True, "access": desired, "sourcePath": "guide.md", "id": guide_id},
+    ):
+        record = deployer._guide_plan_record(blueprint, "revenue", guide)
+        assert record.action == "update"
+        assert ("deploy makes it private" in record.notes) is noted
+
+
 def test_guide_deploy_does_not_append_unchanged_reference_version(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

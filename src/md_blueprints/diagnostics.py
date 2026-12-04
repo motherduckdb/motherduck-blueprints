@@ -7,8 +7,10 @@ import re
 import sys
 from pathlib import Path
 
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.version import InvalidVersion, Version
+
 from .deploy import required_databases_export, role_name_problem, strip_required_databases_export
-from .motherduck_cli import SUPPORTED_VERSION
 from .project import Project
 from .schema import ValidationError
 
@@ -110,24 +112,61 @@ def _requirement_names(text: str) -> set[str] | None:
     return names
 
 
+# MotherDuck accepts DuckDB 1.4 and newer clients except 2.0.0, which cannot connect.
+REFUSED_DUCKDB_VERSIONS = (Version("2.0.0"),)
+# The duckdb version that the starter Flight, the scaffolds, and the action's Python backend pin.
+FLIGHT_DUCKDB_VERSION = "1.5.6"
+
+
+def _refused_duckdb_pin(text: str) -> str | None:
+    """The duckdb version a requirements file pins exactly when MotherDuck refuses that client, else None."""
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or line.startswith("-"):
+            continue
+        try:
+            requirement = Requirement(line)
+        except InvalidRequirement:
+            continue
+        if requirement.name.lower().replace("_", "-") != "duckdb":
+            continue
+        for specifier in requirement.specifier:
+            if specifier.operator not in {"==", "==="} or specifier.version.endswith(".*"):
+                continue
+            try:
+                pinned = Version(specifier.version)
+            except InvalidVersion:
+                continue
+            if pinned in REFUSED_DUCKDB_VERSIONS:
+                return specifier.version
+    return None
+
+
 def flight_requirement_warnings(project: Project) -> list[str]:
-    """Flights that import duckdb without installing it. MotherDuck installs only what requirements.txt lists."""
+    """Flights whose requirements break their duckdb connection. MotherDuck installs only what requirements.txt lists."""
     target = next((name for name in project.target_names() if name != "preview"), None)
     if target is None:
         return []
-    duckdb_version = SUPPORTED_VERSION.removeprefix("v").split("-", 1)[0]
+    duckdb_version = FLIGHT_DUCKDB_VERSION
     warnings: list[str] = []
     for blueprint in project.render_all(target):
         for key, flight in blueprint.flights.items():
             try:
                 source = Path(str(flight["sourcePath"])).read_text(encoding="utf-8")
                 requirements_path = Path(str(flight["requirementsPath"]))
-                names = _requirement_names(requirements_path.read_text(encoding="utf-8"))
+                requirements = requirements_path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError, KeyError):
                 continue
+            label = str(requirements_path).removeprefix(f"{project.root}/")
+            if refused := _refused_duckdb_pin(requirements):
+                warnings.append(
+                    f"{label}: {blueprint.name}.flights.{key} pins duckdb {refused}, and MotherDuck refuses "
+                    f"connections from DuckDB {refused} clients. Pin duckdb=={duckdb_version}"
+                )
+                continue
+            names = _requirement_names(requirements)
             if names is None or "duckdb" in names or not _imports_duckdb(source):
                 continue
-            label = str(requirements_path).removeprefix(f"{project.root}/")
             warnings.append(
                 f"{label}: {blueprint.name}.flights.{key} imports duckdb, but its requirements do not list it. "
                 "MotherDuck installs only the packages in requirements.txt, so the run fails with "

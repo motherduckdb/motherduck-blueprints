@@ -6,6 +6,14 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+- Blueprints installs MotherDuck CLI `v2.0.1-2026-12-84`, the current published CLI release, which embeds DuckDB 2.0.1. MotherDuck supports DuckDB 2.0.1 since release `v2.0.1-2026-12-68`. CLI commands and flags are unchanged except for Guides: a new Guide is private, `guide push` changes sharing only when you pass `--access`, `guide init` no longer takes `--access`, and `guide.metadata.json` no longer records access. Blueprints deploys Guides through SQL, so `access` in `blueprint.yml` keeps deciding who can read a deployed Guide. Run `make install-deploy` after upgrading.
+- The `deploy` extra accepts `duckdb` 2.0.1 and excludes 2.0.0, which MotherDuck refuses. The action's Python backend, the starter Flight, the `make new-flight` and `make new-project` scaffolds, and the examples stay on DuckDB 1.5.6.
+- `make validate` and `doctor` warn about a Flight whose `requirements.txt` pins `duckdb` 2.0.0, because its runs cannot connect to MotherDuck. The [troubleshooting table](docs/setup-your-repository.md) describes the fix.
+- `plan` notes when deploy would make a Guide private that is shared with the organization, for example one shared in the web app while the manifest keeps the default `access: user`. Since release `v2.0.1-2026-12-68`, MotherDuck lets a Guide's owner remove organization access without the admin role, so such a deploy succeeds for any owner. Sharing a Guide with the organization still needs an admin.
+- Deploy makes a Guide private before it saves new content, and shares it with the organization only after everything else is saved, as `motherduck guide push` now does. A deploy that fails partway never shares content that the manifest keeps private.
+- The [Guides reference](docs/blueprint-yml-reference.md#guides), the [MotherDuck CLI page](docs/motherduck-cli.md), and the agent instructions describe these changes.
+- The package and action pins are updated to 0.11.3.
+
 ## v0.11.2 - 2026-11-26
 
 Patch release that brings the local Dive preview's `useSQLQuery` in line with the production hook, which MotherDuck rebuilt on TanStack Query v5, installs MotherDuck CLI `v1.5.6-2026-11-616`, and requires DuckDB 1.4 or newer for the Python backend. Existing repositories pin exact versions and require `make upgrade VERSION=0.11.2`, followed by `make install-deploy` and `make sync-preview`. Workflows that reference the floating `@v0` tag receive the release automatically. Refer to the [breaking changes](docs/breaking-changes.md#v0112) and the [v0.11.2 release notes](https://github.com/motherduckdb/motherduck-blueprints/releases/tag/v0.11.2).
