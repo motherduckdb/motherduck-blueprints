@@ -106,7 +106,20 @@ def test_flight_duckdb_version_matches_the_action_and_the_starter_pins() -> None
 
 
 def test_bind_error_gets_the_duckdb_2_0_1_hint(capsys: pytest.CaptureFixture[str]) -> None:
-    report_error(RuntimeError("Flight run 3 failed: INTERNAL Error: Failed to bind column reference \"x\" [12.0]"))
+    from md_blueprints.project import CommandError
+
+    # The message _wait_for_flight_run raises for a failed run, which already ends with a "Next:".
+    report_error(CommandError(
+        "Flight orders.loader run 3 ended with FAILED. Log tail:\n"
+        "duckdb.InternalException: INTERNAL Error: Failed to bind column reference \"x\" [12.0]\n"
+        "Next: read the full log with `motherduck flight logs --flight 0000 --run 3 --tail 1000`, "
+        "fix the Flight, and deploy again."
+    ))
     stderr = capsys.readouterr().err
-    assert "Next: DuckDB 2.0.1 can fail to plan" in stderr
-    assert "duckdb==1.5.6" in stderr
+    assert "Hint: DuckDB 2.0.1 can fail to plan" in stderr
+    assert "pin duckdb==1.5.6 in the Flight's requirements.txt" in stderr
+
+    report_error(CommandError("INTERNAL Error: Failed to bind column reference \"y\" [3.1]"))
+    stderr = capsys.readouterr().err
+    assert "Report this error" in stderr
+    assert "requirements.txt" not in stderr

@@ -270,14 +270,22 @@ def report_error(error: Exception) -> None:
             "Environments and the workflow job's environment. Set deployment.identity to the service account "
             "and deployment.tokenEnvVar to MOTHERDUCK_TOKEN."
         )
+    if "failed to bind column reference" in lower:
+        # Added even after a "Next:", because a failed Flight run's error always ends with one.
+        if "flight" in lower:
+            message += (
+                "\nHint: DuckDB 2.0.1 can fail to plan a query that combines correlated subqueries, such as "
+                "EXISTS or IN (SELECT ...), while the MotherDuck extension is loaded. Rewrite the subquery as a "
+                "join, or pin duckdb==1.5.6 in the Flight's requirements.txt. See docs/setup-your-repository.md."
+            )
+        else:
+            message += (
+                "\nHint: DuckDB 2.0.1 can fail to plan a query that combines correlated subqueries while the "
+                "MotherDuck extension is loaded. Report this error, with the command you ran, at "
+                "https://github.com/motherduckdb/motherduck-blueprints/issues."
+            )
     if has_next or local_file_error:
         pass
-    elif "failed to bind column reference" in lower:
-        message += (
-            "\nNext: DuckDB 2.0.1 can fail to plan a query that combines correlated subqueries, such as EXISTS "
-            "or IN (SELECT ...), while the MotherDuck extension is loaded. Rewrite the subquery as a join, or pin "
-            "duckdb==1.5.6 in the Flight's requirements.txt. See docs/setup-your-repository.md."
-        )
     elif any(text in lower for text in ("permission denied", "access denied", "insufficient privilege", "not authorized")):
         message += (
             "\nNext: check the service account's permissions on the required databases. "
