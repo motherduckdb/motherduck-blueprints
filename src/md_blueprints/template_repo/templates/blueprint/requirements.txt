@@ -1,2 +1,2 @@
-duckdb==1.5.6
+duckdb==2.0.1
 pytz>=2024.1

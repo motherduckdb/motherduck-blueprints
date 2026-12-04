@@ -115,7 +115,7 @@ def _requirement_names(text: str) -> set[str] | None:
 # MotherDuck accepts DuckDB 1.4 and newer clients except 2.0.0, which cannot connect.
 REFUSED_DUCKDB_VERSIONS = (Version("2.0.0"),)
 # The duckdb version that the starter Flight, the scaffolds, and the action's Python backend pin.
-FLIGHT_DUCKDB_VERSION = "1.5.6"
+FLIGHT_DUCKDB_VERSION = "2.0.1"
 
 
 def _requirement_lines(text: str) -> list[str]:
@@ -272,6 +272,12 @@ def report_error(error: Exception) -> None:
         )
     if has_next or local_file_error:
         pass
+    elif "failed to bind column reference" in lower:
+        message += (
+            "\nNext: DuckDB 2.0.1 can fail to plan a query that combines correlated subqueries, such as EXISTS "
+            "or IN (SELECT ...), while the MotherDuck extension is loaded. Rewrite the subquery as a join, or pin "
+            "duckdb==1.5.6 in the Flight's requirements.txt. See docs/setup-your-repository.md."
+        )
     elif any(text in lower for text in ("permission denied", "access denied", "insufficient privilege", "not authorized")):
         message += (
             "\nNext: check the service account's permissions on the required databases. "

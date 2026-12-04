@@ -229,7 +229,7 @@ class MockConnection:
                 raise Error("md_access_tokens is not available in the fake account")
             return MockResult([tuple(row) for row in state["access_tokens"]])
         if "pragma_version()" in query:
-            return MockResult([(state.get("duckdb_version", "v1.5.6"),)])
+            return MockResult([(state.get("duckdb_version", "v2.0.1"),)])
 
         if "MD_LIST_DATABASE_SHARES" in query:
             return self._list_share(query, state)
