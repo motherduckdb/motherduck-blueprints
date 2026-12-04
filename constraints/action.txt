@@ -6,5 +6,7 @@ build==1.6.1
 packaging==26.3
 PyYAML==6.0.3
 json5==0.17.3
-duckdb==1.5.6
+duckdb==2.0.1; python_version >= "3.11"
+# DuckDB 2.0.1 needs Python 3.11 or newer.
+duckdb==1.5.6; python_version < "3.11"
 pytz==2026.6

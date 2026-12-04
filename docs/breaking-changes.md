@@ -14,6 +14,15 @@ Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, *
 
 Generated repositories pick up these changes with `make upgrade VERSION=0.11.3` followed by `make install-deploy`.
 
+### flights-default-duckdb-2-0-1
+
+- **Changed in:** v0.11.3
+- **What changed:** the starter Flight, the `make new-flight` and `make new-project` scaffolds, and the examples list `duckdb==2.0.1` instead of `duckdb==1.5.6`, and `make validate` suggests 2.0.1 for a Flight that does not list `duckdb`. The action's Python backend installs DuckDB 2.0.1, or 1.5.6 when its `python-version` input is 3.10. Existing Flights keep their pins.
+- **Symptom:** a Flight created from the new scaffolds, or moved to 2.0.1, fails with `INTERNAL Error: Failed to bind column reference` for a query that ran on DuckDB 1.5.6. DuckDB 2.0.1 with the MotherDuck extension loaded can fail to plan queries that combine correlated subqueries, such as `EXISTS (...)` or `IN (SELECT ...)` under a join or in a `UNION ALL` branch.
+- **Find:** run `grep -rn "duckdb==2.0.1" --include=requirements.txt .` to list Flights on 2.0.1, then search their SQL for `EXISTS` and `IN (SELECT`.
+- **Fix:** rewrite the correlated subquery as a join, or pin `duckdb==1.5.6` in that Flight's `requirements.txt`. MotherDuck supports both versions.
+- **Implemented in:** `FLIGHT_DUCKDB_VERSION` in `md_blueprints.diagnostics`, `constraints/action.txt`, and the scaffold `requirements.txt`.
+
 ### cli-guide-access-flag
 
 - **Changed in:** v0.11.3
@@ -46,8 +55,8 @@ Generated repositories pick up these changes with `make upgrade VERSION=0.11.2`,
 - **Changed in:** v0.11.2
 - **What changed:** the `deploy` extra of `md-blueprints`, which installs the Python SQL backend, requires `duckdb` 1.4 or newer. Before, it accepted 1.1 or newer. MotherDuck no longer accepts DuckDB clients older than 1.4.
 - **Symptom:** installing `md-blueprints[deploy]` into an environment that pins `duckdb` below 1.4 fails to resolve. Before, the installation succeeded, but every command that connects to MotherDuck failed.
-- **Find:** run `pip show duckdb` in each environment that installs `md-blueprints[deploy]`. The GitHub Action installs DuckDB 1.5.6 and is not affected, and neither is the MotherDuck CLI that `make install-deploy` installs.
-- **Fix:** install `duckdb` 1.4 or newer, preferably 1.5.6, the version Blueprints tests.
+- **Find:** run `pip show duckdb` in each environment that installs `md-blueprints[deploy]`. The GitHub Action installed DuckDB 1.5.6 in that release and is not affected, and neither is the MotherDuck CLI that `make install-deploy` installs.
+- **Fix:** install `duckdb` 1.4 or newer, except 2.0.0. Since v0.11.3, Blueprints tests 2.0.1.
 - **Implemented in:** the `deploy` extra in `pyproject.toml`.
 
 ## v0.10.6
