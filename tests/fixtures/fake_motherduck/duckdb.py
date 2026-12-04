@@ -413,7 +413,10 @@ class MockConnection:
 
     @staticmethod
     def _by_id(query: str, resource_id: str, resource: dict[str, Any], ids: dict[str, str]) -> MockResult:
-        values = {**ids, "owner_name": resource.get("owner"), "status": resource.get("status")}
+        values = {
+            **ids, "owner_name": resource.get("owner"), "status": resource.get("status"),
+            "access": resource.get("access", "user"),
+        }
         return MockResult([tuple(values.get(column) for column in _select_columns(query))])
 
     def _update_guide(self, query: str, state: dict[str, Any]) -> MockResult:

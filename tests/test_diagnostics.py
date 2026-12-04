@@ -63,3 +63,42 @@ def test_validation_warns_when_a_flight_imports_duckdb_without_installing_it(
     if warned:
         assert found[0].startswith("flights/wikipedia-pageviews-ingest/src/requirements.txt:")
         assert found[0].endswith("Add duckdb==1.5.6")
+
+
+@pytest.mark.parametrize("requirements,warned", [
+    ("duckdb==2.0.0\n", True),
+    ("DuckDB == 2.0  # old pin\npytz>=2024.1\n", True),
+    ("duckdb===2.0.0\n", True),
+    ("duckdb==2.0.0 \\\n    --hash=sha256:00ff\npytz==2026.6 --hash=sha256:11ee\n", True),
+    ("duckdb===2.0\n", False),
+    ("duckdb==2.0.1\n", False),
+    ("duckdb==1.5.6\n", False),
+    ("duckdb==2.0.*\n", False),
+    ("duckdb>=2.0.0\n", False),
+])
+def test_validation_warns_when_a_flight_pins_duckdb_2_0_0(tmp_path: Path, requirements: str, warned: bool) -> None:
+    from md_blueprints.init import run_init
+    from md_blueprints.project import Project
+
+    run_init(tmp_path)
+    (tmp_path / "flights/wikipedia-pageviews-ingest/src/requirements.txt").write_text(requirements, encoding="utf-8")
+    warnings = validation_warnings(Project(tmp_path))
+    found = [warning for warning in warnings if "refuses connections from DuckDB" in warning]
+    assert bool(found) is warned
+    if warned:
+        assert found[0].startswith("flights/wikipedia-pageviews-ingest/src/requirements.txt:")
+        assert found[0].endswith("Pin duckdb==1.5.6")
+        assert not [warning for warning in warnings if "No module named 'duckdb'" in warning]
+
+
+def test_flight_duckdb_version_matches_the_action_and_the_starter_pins() -> None:
+    from md_blueprints.diagnostics import FLIGHT_DUCKDB_VERSION
+
+    root = Path(__file__).resolve().parents[1]
+    pin = f"duckdb=={FLIGHT_DUCKDB_VERSION}"
+    for path in (
+        "constraints/action.txt",
+        "src/md_blueprints/template_repo/templates/blueprint/requirements.txt",
+        "flights/wikipedia-pageviews-ingest/src/requirements.txt",
+    ):
+        assert pin in (root / path).read_text(encoding="utf-8").splitlines(), path

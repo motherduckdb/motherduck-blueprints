@@ -42,7 +42,7 @@ Pull overwrites local files. Use `--version` to select a version. The native met
 
 ## Command map
 
-Checked against the installed `v1.5.6-2026-11-616` help on 2026-11-25. Run `motherduck <group> <command> --help` for current flags and examples.
+Checked against the `v2.0.1-2026-12-84` help on 2026-12-04. Run `motherduck <group> <command> --help` for current flags and examples.
 
 | Area | Commands | Use |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ Checked against the installed `v1.5.6-2026-11-616` help on 2026-11-25. Run `moth
 | Flight operations | `flight list`, `flight list-versions`, `flight pull`, `flight push`, `flight delete` | Inspect, fetch, publish, or delete a Flight. `push --instance-type` sets the runner size. `push` sends `chart.mmd` when it exists, and `pull` writes it. |
 | Flight runs | `flight run`, `flight cancel`, `flight get-run`, `flight list-runs`, `flight logs`, `flight explain` | Start, cancel, inspect, and diagnose runs. `cancel` works on the identity's own Flights and, for holders of `flights.cancel_others` (admins by default), on any run in the organization. `get-run --run <n>` shows one run's status, version, and config. `logs` prints the last 100 lines; use `--tail`, `--head`, and `--offset` for more. `explain` shows each step of a run for a Flight with a chart. `list-runs`, `logs`, and `explain` are for the Flight's owner and organization admins; someone with only a `run` grant can `get-run` the runs they started. |
 | Flight secrets | `flight create-secret`, `flight list-secrets`, `flight delete-secret` | Manage runtime secrets. Listing exposes names and structure, not values. |
-| Guides | `guide init`, `guide list`, `guide list-versions`, `guide pull`, `guide push`, `guide delete` | Work with Markdown guidance, access settings, and object references. |
+| Guides | `guide init`, `guide list`, `guide list-versions`, `guide pull`, `guide push`, `guide delete` | Work with Markdown guidance, access settings, and object references. A new Guide is private; `guide push --access organization` shares it and `--access user` makes it private, and push leaves sharing unchanged without `--access`. `guide.metadata.json` no longer records access, and push ignores an `access` field written by older CLIs. Blueprints deploys Guides through SQL and sets access from the manifest, so `access` in `blueprint.yml` still decides who can read a deployed Guide. |
 
 `dive watch` in CLI `v1.5.5` builds shows a blank preview, because its dev server still sends cross-origin isolation headers that production Dives dropped. The CLI Blueprints installs no longer sends them. For a repository package, `make preview NAME=<blueprint-name>` previews the Dive with the mounts its manifest declares.
 
@@ -70,7 +70,9 @@ Environment tokens stay in the process environment. CI uses an isolated `MOTHERD
 
 Local Blueprints commands automatically prefer the native CLI when available. The existing Python runtime remains a compatibility fallback when it is absent. Set `MD_BLUEPRINTS_SQL_BACKEND=duckdb` to select that backend explicitly after installing `md-blueprints[deploy]`. CI import and `make export` explicitly select the native CLI. Other CI live operations select the Python backend.
 
-The native CLI embeds DuckDB 1.5.6, like the Python backend, so imports through it record a Flight's instance size and either backend can deploy `instanceType`. CLI builds before `v1.5.6-2026-10-169` embed DuckDB 1.5.5 and cannot. The native version is managed inside the Blueprints release. `make install-deploy` installs that tested version. `motherduck upgrade` can update your local installation independently.
+The native CLI embeds DuckDB 2.0.1 since `v2.0.1-2026-12-68`, and the Python backend that the action installs runs DuckDB 1.5.6. Both are 1.5.6 or newer, so imports through the CLI record a Flight's instance size and either backend can deploy `instanceType`. CLI builds before `v1.5.6-2026-10-169` embed DuckDB 1.5.5 and cannot. The native version is managed inside the Blueprints release. `make install-deploy` installs that tested version. `motherduck upgrade` can update your local installation independently.
+
+MotherDuck accepts DuckDB 1.4 and newer clients, except DuckDB 2.0.0, which cannot connect. The `deploy` extra accepts DuckDB 1.4 to 2.0.1 and excludes 2.0.0. The action's Python backend, the starter Flight, and the scaffolds stay on DuckDB 1.5.6 in this release. A Flight can pin `duckdb==2.0.1` instead, and `make validate` warns about a Flight that pins 2.0.0.
 
 Blueprints checks the certificates of its own HTTPS requests (the CLI installer download, the GitHub release check, and the MotherDuck users API) against the `certifi` bundle, not the Python installation's certificate store. If your network inspects TLS with its own certificate authority, set `SSL_CERT_FILE` to a PEM bundle that includes it. A path that does not exist is ignored.
 

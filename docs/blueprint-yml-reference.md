@@ -299,7 +299,7 @@ resources:
 A validation-only Guide requires `source`; a deployed Guide also requires `title`. `topic`, `description`, `access`, `references`, `changeComment`, `externalId`, `cleanup`, and target overrides are optional.
 
 - `deploy` defaults to `false` for compatibility. `deploy: true` creates the Guide and publishes versioned content and references during selected deployments.
-- `access` is `user` by default or `organization`, which requires an admin deployment identity.
+- `access` is `user` by default or `organization`, which requires an admin deployment identity. Deploy sets the live Guide's access to the manifest's value, so a Guide shared with the organization in the web app becomes private again on the next deploy unless the manifest says `access: organization`. `plan` notes when that would happen. Since MotherDuck release `v2.0.1-2026-12-68`, a Guide's owner can make it private without the admin role; sharing it with the organization still needs one. Deploy makes a Guide private before it saves new content, and shares it only after everything else is saved.
 - Deploy appends a Guide version only when the content or the references differ from the live Guide, so redeploying an unchanged Guide adds nothing to its history. In GitHub Actions the commit SHA is recorded as the external ID of a version that is appended.
 - Set `externalId` to label versions yourself. A value that differs from the live version's also appends a version for unchanged content.
 

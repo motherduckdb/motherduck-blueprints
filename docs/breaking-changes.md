@@ -10,6 +10,19 @@ This page lists every backward-incompatible change in MotherDuck Blueprints, new
 
 Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, **Find**, **Fix**, and **Implemented in**.
 
+## v0.11.3
+
+Generated repositories pick up these changes with `make upgrade VERSION=0.11.3` followed by `make install-deploy`.
+
+### cli-guide-access-flag
+
+- **Changed in:** v0.11.3
+- **What changed:** `make install-deploy` installs MotherDuck CLI `v2.0.1-2026-12-84`. In this CLI, a new Guide is private, `motherduck guide push` changes who can read a Guide only when you pass `--access`, `motherduck guide init` no longer takes `--access`, and `guide.metadata.json` no longer records access. Blueprints does not call these commands; deploy sets a Guide's access from `blueprint.yml` through SQL.
+- **Symptom:** a script or runbook that runs `motherduck guide init --access organization`, or that edits `access` in `guide.metadata.json`, prints a warning that the value is ignored and pushes the Guide private.
+- **Find:** search scripts, workflows, and runbooks for `guide init`, `guide push`, and `guide.metadata.json`.
+- **Fix:** pass `--access organization` to `motherduck guide push` to share a Guide with the organization, or `--access user` to make it private. To manage a Guide from this repository, declare it under `resources.guides` with `access`.
+- **Implemented in:** `md_blueprints.motherduck_cli.SUPPORTED_VERSION`.
+
 ## v0.11.2
 
 Generated repositories pick up these changes with `make upgrade VERSION=0.11.2`, followed by `make sync-preview`. Run `make validate` after the upgrade.

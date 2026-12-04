@@ -1389,14 +1389,14 @@ class Deployer:
 
         title = str(guide["title"])
         if guide.get("id"):
-            return self._bound_resource_record(blueprint, "guide", key, guide)
+            return self._note_guide_unsharing(self._bound_resource_record(blueprint, "guide", key, guide), guide)
         ids = self._list_guide_ids(title, str(guide.get("topic", "")))
         if not ids:
             return PlanRecord(blueprint.name, "guide", key, title, "create", False, None)
         if len(ids) == 1:
-            return PlanRecord(
+            return self._note_guide_unsharing(PlanRecord(
                 blueprint.name, "guide", key, title, "update", True, ids[0], self._name_match_note("Guide", title),
-            )
+            ), guide)
         return PlanRecord(
             blueprint.name,
             "guide",
@@ -1407,6 +1407,26 @@ class Deployer:
             ",".join(ids),
             "duplicate Guide topic/title; set id explicitly",
         )
+
+    def _note_guide_unsharing(self, record: PlanRecord, guide: dict[str, object]) -> PlanRecord:
+        """Say when deploy would make an organization Guide private, for example one shared in the web app.
+
+        Since MotherDuck release v2.0.1-2026-12-68, a Guide's owner can remove organization access without
+        the admin-only sharing capability, so this deploy succeeds for any owner.
+        """
+        if record.action != "update" or not record.id or str(guide.get("access", "user")) != "user":
+            return record
+        try:
+            rows = self._query_rows(f"SELECT access FROM MD_GET_GUIDE(id := {sql_string(record.id)}::UUID)")
+        except CommandError:
+            return record
+        if rows and rows[0] and str(rows[0][0]) == "organization":
+            note = (
+                "live Guide is shared with the organization; deploy makes it private. "
+                "Set access: organization to keep it shared"
+            )
+            record.notes = f"{record.notes}; {note}" if record.notes else note
+        return record
 
     def _guide_reference_plan_error(
         self,
@@ -2447,7 +2467,20 @@ class Deployer:
                 and (not explicit_external_id or current_external_id == explicit_external_id)
                 and references_match
             )
+            desired_access = str(guide.get("access", "user"))
+            current_access = (
+                str(existing[0][7]) if existing and existing[0][7] is not None else ""
+            )
+            # Like `motherduck guide push`: narrow access before saving content, and widen it only after
+            # everything else is saved, so a failed deploy never shares content the manifest keeps private.
             statements = [f"SET VARIABLE guide_content = {content_sql};"]
+            set_access = (
+                "FROM MD_SET_GUIDE_ACCESS("
+                f"\"id\" := '{guide_id}'::UUID, "
+                f"\"access\" := {sql_string(desired_access)});"
+            )
+            if current_access != desired_access and desired_access == "user":
+                statements.append(set_access)
             if append_version:
                 statements.append(
                     f"FROM MD_UPDATE_GUIDE(\"id\" := '{guide_id}'::UUID, {', '.join(version_args)});"
@@ -2474,16 +2507,8 @@ class Deployer:
                     f"\"id\" := '{guide_id}'::UUID, {', '.join(changed_metadata)});"
                 )
 
-            desired_access = str(guide.get("access", "user"))
-            current_access = (
-                str(existing[0][7]) if existing and existing[0][7] is not None else ""
-            )
-            if current_access != desired_access:
-                statements.append(
-                    "FROM MD_SET_GUIDE_ACCESS("
-                    f"\"id\" := '{guide_id}'::UUID, "
-                    f"\"access\" := {sql_string(desired_access)});"
-                )
+            if current_access != desired_access and desired_access != "user":
+                statements.append(set_access)
 
             if len(statements) > 1:
                 self._sql(" ".join(statements))
