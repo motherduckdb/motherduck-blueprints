@@ -10,6 +10,21 @@ This page lists every backward-incompatible change in MotherDuck Blueprints, new
 
 Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, **Find**, **Fix**, and **Implemented in**.
 
+## Unreleased
+
+### dive-source-mounts-from-manifest
+
+- **Changed in:** the next release
+- **What changed:** deploy writes `export const REQUIRED_DATABASES` into a Dive's deployed source from the `requiredResources` its target renders. Before, the deployed source had no such export, so a Dive ran against the databases the person opening it had attached. A deployed Dive with `requiredResources` now attaches only those mounts. A Dive with an empty `requiredResources` is deployed as before.
+- **Symptom:** `plan` and `deploy` fail before any write with one of two errors:
+  - `Dive <package>.<key>: the source's REQUIRED_DATABASES mounts <alias>, which requiredResources does not declare`.
+  - `Dive <package>.<key>: the source binds REQUIRED_DATABASES with ..., a form deploy cannot replace`. This covers `export let`, `var REQUIRED_DATABASES` with `export { REQUIRED_DATABASES }`, an import of the name, and a bundle that exports it under a renamed variable.
+
+  A Dive that queries a database neither list names passes both checks, and then fails when opened with `Catalog Error: ... does not exist`. The first check reads only a static array: a single-line export that is not one, such as `= load();`, deploys as before and its aliases are not compared.
+- **Find:** `plan` reports the first affected Dive in each run. To find the rest, compare the databases each Dive queries with the `requiredResources` in its `blueprint.yml`.
+- **Fix:** declare every database the Dive reads under `requiredResources`. Write the local-preview list as `export const REQUIRED_DATABASES = [...]`, or remove it. For a bundled Dive, remove the list from the source before bundling.
+- **Implemented in:** `md_blueprints.deploy.required_databases_declaration`, `other_required_databases_binding` and `Deployer._preflight_dive_sources`.
+
 ## v0.11.3
 
 Generated repositories pick up these changes with `make upgrade VERSION=0.11.3` followed by `make install-deploy`.

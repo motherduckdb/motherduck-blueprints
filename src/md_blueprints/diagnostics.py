@@ -206,7 +206,7 @@ def dive_source_warnings(project: Project) -> list[str]:
             try:
                 source = Path(str(dive["sourcePath"])).read_text(encoding="utf-8")
                 strip_required_databases_export(source)
-                found = required_databases_export(source)
+                found = required_databases_export(source, statement_may_follow=True)
             except (OSError, UnicodeDecodeError):
                 continue
             except ValidationError as exc:
