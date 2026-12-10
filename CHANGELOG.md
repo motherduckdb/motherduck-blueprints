@@ -6,7 +6,7 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
-- A deployed Dive binds its mounts when it is opened. Deploy removed `REQUIRED_DATABASES` from the source and passed the mounts only as the version's `required_resources`, which the Dive viewer does not read yet, so a Dive ran against the viewer's own databases: a mount whose alias differs from a database the viewer already has attached failed with `schema "<alias>.main" does not exist`, and a preview could read production data under the same alias. Deploy now writes `REQUIRED_DATABASES` into the deployed source from the target's rendered mounts. A Dive with no mounts is deployed as before. Redeploy existing Dives to pick up the fix.
+- A deployed Dive binds its mounts when it is opened. Deploy removed `REQUIRED_DATABASES` from the source and passed the mounts only as the version's `required_resources`, which the Dive viewer does not read yet, so a Dive ran against the viewer's own databases: a mount whose alias differs from a database the viewer already has attached failed with `schema "<alias>.main" does not exist`, and a preview could read production data under the same alias. Deploy now writes `REQUIRED_DATABASES` into the deployed source from the target's rendered mounts. A Dive with no mounts is deployed as before. `plan` and `deploy` stop before any write when a Dive with mounts declares `REQUIRED_DATABASES` in a form deploy cannot replace, such as a bundler's `var REQUIRED_DATABASES` with `export { REQUIRED_DATABASES }`. Redeploy existing Dives to pick up the fix.
 
 ## v0.11.3 - 2026-12-04
 

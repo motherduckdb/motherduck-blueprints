@@ -160,6 +160,7 @@ def quote_name(value: object) -> str:
 
 _REQUIRED_DATABASES_EXPORT = re.compile(r"^export const REQUIRED_DATABASES\s*(?::(?:=>|[^=])+?)?=(?!>)\s*", re.MULTILINE)
 _LEGACY_REQUIRED_DATABASES_LINE = re.compile(r"export const REQUIRED_DATABASES\b[^\n]*(?:\n|$)")
+_OTHER_REQUIRED_DATABASES_DECLARATION = re.compile(r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+REQUIRED_DATABASES\b", re.MULTILINE)
 OTHER_BRANCH_PREVIEW = "other-branch preview"
 FLIGHT_RUN_DEFAULT_POLL_ATTEMPTS = 60
 ACCESS_TOKEN_WARNING_DAYS = 14
@@ -1961,11 +1962,19 @@ class Deployer:
                 except OSError:
                     continue
                 try:
-                    strip_required_databases_export(source)
+                    stripped = strip_required_databases_export(source)
                 except ValidationError as exc:
                     raise ValidationError(
                         f"Dive {blueprint.name}.{key}: {exc}." + breaking_change("dive-required-databases-static")
                     ) from exc
+                if dive.get("requiredResources") and _OTHER_REQUIRED_DATABASES_DECLARATION.search(stripped):
+                    # Deploy writes its own export, and a second declaration of the name is a syntax error.
+                    raise ValidationError(
+                        f"Dive {blueprint.name}.{key}: the source declares REQUIRED_DATABASES in a form deploy cannot "
+                        "replace, such as `var REQUIRED_DATABASES` with `export { REQUIRED_DATABASES }` from a bundler. "
+                        "Next: write it as `export const REQUIRED_DATABASES = [...]`, or remove it and keep the mounts "
+                        "in blueprint.yml under requiredResources"
+                    )
 
     def _preflight_flight_instance_types(self, rendered: list[RenderedBlueprint]) -> None:
         """Fail before any write when the SQL backend cannot send a Flight instance size."""

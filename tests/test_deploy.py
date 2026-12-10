@@ -1431,3 +1431,13 @@ def test_deployed_dive_source_declares_its_rendered_mounts(tmp_path: Path) -> No
     # A Dive without mounts is uploaded as before, with no export: an empty one would hide the viewer's databases.
     assert "sales_dev" not in Deployer._dive_content_sql(str(path), [])
     assert Deployer._dive_content_sql(str(path), []) == Deployer._dive_content_sql(str(path))
+
+
+def test_other_required_databases_declarations_are_found() -> None:
+    from md_blueprints.deploy import _OTHER_REQUIRED_DATABASES_DECLARATION, strip_required_databases_export
+
+    bundled = "var REQUIRED_DATABASES = [\n  { type: \"share\", path: \"md:_share/a/1\", alias: \"a\" }\n];\nexport {\n  REQUIRED_DATABASES\n};\n"
+    assert _OTHER_REQUIRED_DATABASES_DECLARATION.search(strip_required_databases_export(bundled))
+    assert _OTHER_REQUIRED_DATABASES_DECLARATION.search("export let REQUIRED_DATABASES = [];\n")
+    plain = "export const REQUIRED_DATABASES = [];\nconst REQUIRED_DATABASES_BY_ENV = {};\nexport default 1;\n"
+    assert not _OTHER_REQUIRED_DATABASES_DECLARATION.search(strip_required_databases_export(plain))
