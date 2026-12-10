@@ -6,9 +6,14 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+## v0.11.4 - 2026-12-10
+
+Patch release that makes a deployed Dive mount the shares its target declares. It includes the v0.11.3 changes. Existing repositories pin exact versions and require `make upgrade VERSION=0.11.4`, followed by `make install-deploy`. Merging the upgrade redeploys every package, so existing Dives pick up the fix. Workflows that reference the floating `@v0` tag receive the release automatically. Refer to the [breaking changes](docs/breaking-changes.md#v0114) and the [v0.11.4 release notes](https://github.com/motherduckdb/motherduck-blueprints/releases/tag/v0.11.4).
+
 - A deployed Dive binds its mounts when it is opened. Deploy removed `REQUIRED_DATABASES` from the source and passed the mounts only as the version's `required_resources`, which the Dive viewer does not read yet, so a Dive ran against the viewer's own databases: a mount whose alias differs from a database the viewer already has attached failed with `schema "<alias>.main" does not exist`, and a preview could read production data under the same alias. Deploy now writes `REQUIRED_DATABASES` into the deployed source from the target's rendered mounts. A Dive with no mounts is deployed as before. Redeploy existing Dives to pick up the fix.
 - **Breaking:** a deployed Dive with `requiredResources` attaches only those mounts, not the databases of the person opening it. `plan` and `deploy` stop before any write when the source's `REQUIRED_DATABASES` mounts an alias that `requiredResources` does not declare, or when the source binds or exports the name in a form deploy cannot replace: `export let`, a bundler's `var REQUIRED_DATABASES` with `export { REQUIRED_DATABASES }`, an import of the name, or a minified `export { e as REQUIRED_DATABASES }`. A variable inside a function, a longer name such as `REQUIRED_DATABASES$1`, and text in comments or strings are accepted. See `docs/breaking-changes.md#dive-source-mounts-from-manifest`.
 - Removing `export const REQUIRED_DATABASES` from a Dive keeps a statement that follows it on the same line, and removes an indented multi-line export whole. Before, the rest of the line was deleted with a single-line export, and an indented multi-line export left its array body in the deployed source.
+- The package and action pins are updated to 0.11.4.
 
 ## v0.11.3 - 2026-12-04
 

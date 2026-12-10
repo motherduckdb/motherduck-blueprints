@@ -10,11 +10,13 @@ This page lists every backward-incompatible change in MotherDuck Blueprints, new
 
 Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, **Find**, **Fix**, and **Implemented in**.
 
-## Unreleased
+## v0.11.4
+
+Generated repositories pick up this change with `make upgrade VERSION=0.11.4`. Merging the upgrade redeploys every package, so existing Dives are deployed with their mounts.
 
 ### dive-source-mounts-from-manifest
 
-- **Changed in:** the next release
+- **Changed in:** v0.11.4
 - **What changed:** deploy writes `export const REQUIRED_DATABASES` into a Dive's deployed source from the `requiredResources` its target renders. Before, the deployed source had no such export, so a Dive ran against the databases the person opening it had attached. A deployed Dive with `requiredResources` now attaches only those mounts. A Dive with an empty `requiredResources` is deployed as before.
 - **Symptom:** `plan` and `deploy` fail before any write with one of two errors:
   - `Dive <package>.<key>: the source's REQUIRED_DATABASES mounts <alias>, which requiredResources does not declare`.
