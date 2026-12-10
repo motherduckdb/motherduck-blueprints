@@ -242,6 +242,20 @@ def strip_required_databases_export(source: str) -> str:
     return _LEGACY_REQUIRED_DATABASES_LINE.sub("", result)
 
 
+def required_databases_declaration(mounts: list[tuple[str, str]]) -> str:
+    """The ``REQUIRED_DATABASES`` export for a deployed Dive, written from its rendered mounts.
+
+    The Dive viewer attaches what the source exports and does not yet read a version's
+    stored ``required_resources``. A Dive deployed without the export runs against the
+    viewer's own databases, so an alias is never bound to the share its target declares.
+    """
+    entries = [
+        {"type": "share" if url.startswith("md:_share/") else "database", "path": url, "alias": alias}
+        for url, alias in mounts
+    ]
+    return "export const REQUIRED_DATABASES = " + json.dumps(entries) + ";\n"
+
+
 def format_sql_value(value: object) -> str:
     if value is None:
         return ""
@@ -1822,8 +1836,9 @@ class Deployer:
         plan: PlanRecord,
     ) -> str | None:
         title = str(dive["title"])
-        required_resources_sql = self._required_resources_sql(dive["requiredResources"], shares, inputs)
-        content_sql = self._dive_content_sql(str(dive["sourcePath"]))
+        mounts = self._resolve_required_resources(dive["requiredResources"], shares, inputs)
+        required_resources_sql = self._mounts_sql(mounts)
+        content_sql = self._dive_content_sql(str(dive["sourcePath"]), mounts)
         title_sql = sql_string(title)
         description_sql = sql_string(dive.get("description", ""))
 
@@ -1875,16 +1890,23 @@ class Deployer:
         )
 
     @staticmethod
-    def _dive_content_sql(source_path: str) -> str:
+    def _dive_content_sql(source_path: str, mounts: list[tuple[str, str]] | None = None) -> str:
+        """The Dive source to upload: the local-preview export removed, the deployed mounts written in its place."""
+        legacy_strip = (
+            "regexp_replace(content, 'export const REQUIRED_DATABASES\\b[^\\n]*(\\n|$)', '', 'g') "
+            f"FROM read_text({sql_string(source_path)})"
+        )
+        declaration = required_databases_declaration(mounts) if mounts else ""
         legacy_sql = (
-            "(SELECT regexp_replace(content, 'export const REQUIRED_DATABASES\\b[^\\n]*(\\n|$)', '', 'g') "
-            f"FROM read_text({sql_string(source_path)}))"
+            f"(SELECT {sql_string(declaration)} || {legacy_strip})" if declaration else f"(SELECT {legacy_strip})"
         )
         try:
             source = Path(source_path).read_text(encoding="utf-8")
         except OSError:
             return legacy_sql
         stripped = strip_required_databases_export(source)
+        if declaration:
+            return f"({sql_string(declaration + stripped)})"
         if stripped == _LEGACY_REQUIRED_DATABASES_LINE.sub("", source):
             # Single-line exports keep the exact server-side stripping used before.
             return legacy_sql
@@ -1896,10 +1918,24 @@ class Deployer:
         shares: dict[str, dict[str, object]],
         inputs: dict[str, dict[str, object]] | None = None,
     ) -> str:
+        return self._mounts_sql(self._resolve_required_resources(resources_value, shares, inputs))
+
+    @staticmethod
+    def _mounts_sql(mounts: list[tuple[str, str]]) -> str:
+        expressions = [f"{{'url': {sql_string(url)}, 'alias': {sql_string(alias)}}}" for url, alias in mounts]
+        return f"[{', '.join(expressions)}]"
+
+    def _resolve_required_resources(
+        self,
+        resources_value: object,
+        shares: dict[str, dict[str, object]],
+        inputs: dict[str, dict[str, object]] | None = None,
+    ) -> list[tuple[str, str]]:
+        """Each mount as ``(url, alias)``, with share and input mounts resolved to their live share URL."""
         if not isinstance(resources_value, list):
             raise ValidationError("requiredResources must be a list")
 
-        expressions = []
+        mounts: list[tuple[str, str]] = []
         for resource in resources_value:
             if not isinstance(resource, dict):
                 raise ValidationError("requiredResources entries must be objects")
@@ -1910,8 +1946,8 @@ class Deployer:
                 url = self._wait_for_share(str(input_values[str(resource["input"])]["name"]))
             else:
                 url = str(resource["url"])
-            expressions.append(f"{{'url': {sql_string(url)}, 'alias': {sql_string(resource['alias'])}}}")
-        return f"[{', '.join(expressions)}]"
+            mounts.append((url, str(resource["alias"])))
+        return mounts
 
     @staticmethod
     def _preflight_dive_sources(rendered: list[RenderedBlueprint]) -> None:

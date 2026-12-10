@@ -246,7 +246,7 @@ Each item requires `alias` and exactly one of:
 
 A Dive requires `title`, `source`, and a `requiredResources` array, which may be empty for a Dive without data mounts. `id`, `owner`, `deploy`, `description`, `status`, `grants`, and target overrides are optional. `status` accepts `draft`, `ready`, `endorsed`, or `archived`; preview Dives must be `draft`, so a Dive with another base `status` needs `targets.preview.status: draft`. Endorsing a Dive requires an organization admin. Preview titles must include the branch or branch slug.
 
-The deployer strips the `export const REQUIRED_DATABASES = ...` declaration (single-line or multi-line) from local-preview source and passes the rendered mounts to MotherDuck. Only that exact name is removed; an export such as `REQUIRED_DATABASES_BY_ENV` stays in the deployed source.
+The deployer replaces the `export const REQUIRED_DATABASES = ...` declaration (single-line or multi-line) in local-preview source with one built from the target's rendered mounts, and passes the same mounts to MotherDuck as the version's `required_resources`. The Dive viewer attaches what the deployed source exports, so each target's Dive reads the shares that target declares. A Dive with an empty `requiredResources` is deployed without the export. Only that exact name is replaced; an export such as `REQUIRED_DATABASES_BY_ENV` stays in the deployed source.
 
 `grants` decides who can open the Dive. Its owner, the deployment identity, can always open it; everyone else needs a `read` grant. Deploy issues `GRANT READ ON DIVE` after it creates or updates the Dive.
 
@@ -271,7 +271,7 @@ resources:
   - A Dive with `organization: true` needs shares with `access: ORGANIZATION`, because a `RESTRICTED` share cannot be granted to the organization.
   - A Dive granted to roles or users needs the same roles or users in each `RESTRICTED` share's `grants`, and in the `grants` of each Flight it runs.
   - Data or Flights that are already shared more widely than the Dive can stay that way.
-- In the MotherDuck web app, the Share Dive dialog shows whether the Dive's viewers can read its data. On Save, it can grant viewers `READ` on restricted shares that the person saving owns. Share `grants` with `mode: authoritative` revoke those grants on the next deploy, so declare the audience in `blueprint.yml` instead. The dialog does not offer to point a Dive that Blueprints deployed at a new share, because deploy removes `REQUIRED_DATABASES` from the source and passes the mounts separately.
+- In the MotherDuck web app, the Share Dive dialog shows whether the Dive's viewers can read its data. On Save, it can grant viewers `READ` on restricted shares that the person saving owns. Share `grants` with `mode: authoritative` revoke those grants on the next deploy, so declare the audience in `blueprint.yml` instead. Declare a Dive's shares in `blueprint.yml` as well: the next deploy writes `REQUIRED_DATABASES` from the manifest again, so a share that the dialog points the Dive at is replaced.
 - Grants apply in every target. Target overrides merge into `grants`, so set `roles: []`, `users: []`, and `organization: false` under `targets.preview` when a preview should not be granted to the production audience.
 
 ## Guides

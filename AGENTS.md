@@ -65,7 +65,7 @@ Declare resources in `blueprint.yml`:
 
 The local Dive preview mirrors the production Dive runtime. `.dive-preview/src/md-sdk.tsx` re-exports only the production v1 API from `md-sdk-runtime.tsx`, and `package.json` pins React, d3, lucide-react, and recharts to the versions in mono's `ts/packages/dashboard-sandbox/vendor.config.json`. Update both when that runtime changes. `useSQLQuery` mirrors mono's `ts/packages/dashboard-sandbox/src/react-sql-query/` (since release `v1.5.6-2026-11-616`, a TanStack Query v5 hook): the same `@tanstack/query-core` version, pinned exactly and held in both `dependabot.yml` files (`vite.config.ts` rejects Dive imports of it), the same client defaults, `keepPreviousData` by default, and `isLoading` kept for older Dives. Preview `useDiveState` keeps the state bag in the `diveState` search parameter and writes bigints as `{ "$bigint": "<digits>" }`, reading them back as bigints, with the same replacer and reviver rules as mono's `ts/packages/url/src/diveStateHash.ts` (since release `v1.5.6-2026-11-503`). Customer repositories refresh these files with `md-blueprints sync-preview --write`; `doctor` reports drift.
 
-For Dives, the deploy engine strips `export const REQUIRED_DATABASES = ...` (single- or multi-line, parsed as a static JSON5 array) and passes rendered `requiredResources` from `blueprint.yml`.
+For Dives, the deploy engine replaces `export const REQUIRED_DATABASES = ...` (single- or multi-line, parsed as a static JSON5 array) with one built from the rendered `requiredResources` in `blueprint.yml`, and passes the same mounts as `required_resources`.
 
 ## Targets
 

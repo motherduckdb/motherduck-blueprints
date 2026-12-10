@@ -6,6 +6,8 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+- A deployed Dive binds its mounts when it is opened. Deploy removed `REQUIRED_DATABASES` from the source and passed the mounts only as the version's `required_resources`, which the Dive viewer does not read yet, so a Dive ran against the viewer's own databases: a mount whose alias differs from a database the viewer already has attached failed with `schema "<alias>.main" does not exist`, and a preview could read production data under the same alias. Deploy now writes `REQUIRED_DATABASES` into the deployed source from the target's rendered mounts. A Dive with no mounts is deployed as before. Redeploy existing Dives to pick up the fix.
+
 ## v0.11.3 - 2026-12-04
 
 Patch release that adds DuckDB 2.0.1 support, installs MotherDuck CLI `v2.0.1-2026-12-84`, and keeps Guide access safe during deploys. Existing repositories pin exact versions and require `make upgrade VERSION=0.11.3`, followed by `make install-deploy`. Workflows that reference the floating `@v0` tag receive the release automatically. Refer to the [breaking changes](docs/breaking-changes.md#v0113) and the [v0.11.3 release notes](https://github.com/motherduckdb/motherduck-blueprints/releases/tag/v0.11.3).

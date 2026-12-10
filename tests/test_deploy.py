@@ -1406,3 +1406,28 @@ def test_required_databases_removal_leaves_longer_export_names(tmp_path: Path) -
     path.write_text(source, encoding="utf-8")
     # The server-side pattern for single-line exports has the same word boundary.
     assert "REQUIRED_DATABASES\\b[^" in Deployer._dive_content_sql(str(path))
+
+
+def test_deployed_dive_source_declares_its_rendered_mounts(tmp_path: Path) -> None:
+    from md_blueprints.deploy import required_databases_declaration
+
+    path = tmp_path / "dive.tsx"
+    path.write_text(
+        'export const REQUIRED_DATABASES = [{ type: "share", path: "md:_share/sales/local", alias: "sales" }];\n'
+        "export default function Dive() { return null; }\n",
+        encoding="utf-8",
+    )
+    mounts = [("md:_share/sales_dev/1111", "sales"), ("md:lookup", "lookup")]
+    declaration = required_databases_declaration(mounts)
+    assert json.loads(declaration.removeprefix("export const REQUIRED_DATABASES = ").removesuffix(";\n")) == [
+        {"type": "share", "path": "md:_share/sales_dev/1111", "alias": "sales"},
+        {"type": "database", "path": "md:lookup", "alias": "lookup"},
+    ]
+    content = Deployer._dive_content_sql(str(path), mounts)
+    # The target's mounts replace the local-preview export, so the viewer attaches what was deployed.
+    assert "md:_share/sales_dev/1111" in content
+    assert "md:_share/sales/local" not in content
+    assert content.count("export const REQUIRED_DATABASES") == 1
+    # A Dive without mounts is uploaded as before, with no export: an empty one would hide the viewer's databases.
+    assert "sales_dev" not in Deployer._dive_content_sql(str(path), [])
+    assert Deployer._dive_content_sql(str(path), []) == Deployer._dive_content_sql(str(path))

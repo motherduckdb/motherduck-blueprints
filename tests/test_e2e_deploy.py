@@ -708,5 +708,8 @@ def test_multi_line_mount_export_is_removed_before_upload(starter: Path, md_cli:
     )), encoding="utf-8")
     md_cli.ok("deploy", *preview(starter))
     create = next(query for query in md_cli.fake.queries() if "MD_CREATE_DIVE" in query)
-    assert "REQUIRED_DATABASES" not in create and "mounted for local preview" not in create
+    # The local-preview export is removed and the deployed mounts are written in its place.
+    assert "mounted for local preview" not in create and "shareName" not in create
+    assert create.count("export const REQUIRED_DATABASES") == 1
+    assert '"path": "md:_share/' in create and '"alias": "wikipedia_pageviews"' in create
     assert "useSQLQuery" in create
