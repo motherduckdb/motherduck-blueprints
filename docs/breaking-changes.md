@@ -20,7 +20,7 @@ Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, *
   - `Dive <package>.<key>: the source's REQUIRED_DATABASES mounts <alias>, which requiredResources does not declare`.
   - `Dive <package>.<key>: the source binds REQUIRED_DATABASES with ..., a form deploy cannot replace`. This covers `export let`, `var REQUIRED_DATABASES` with `export { REQUIRED_DATABASES }`, an import of the name, and a bundle that exports it under a renamed variable.
 
-  A Dive that queries a database neither list names passes both checks, and then fails when opened with `Catalog Error: ... does not exist`.
+  A Dive that queries a database neither list names passes both checks, and then fails when opened with `Catalog Error: ... does not exist`. The first check reads only a static array: a single-line export that is not one, such as `= load();`, deploys as before and its aliases are not compared.
 - **Find:** `plan` reports the first affected Dive in each run. To find the rest, compare the databases each Dive queries with the `requiredResources` in its `blueprint.yml`.
 - **Fix:** declare every database the Dive reads under `requiredResources`. Write the local-preview list as `export const REQUIRED_DATABASES = [...]`, or remove it. For a bundled Dive, remove the list from the source before bundling.
 - **Implemented in:** `md_blueprints.deploy.required_databases_declaration`, `other_required_databases_binding` and `Deployer._preflight_dive_sources`.

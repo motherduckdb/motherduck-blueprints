@@ -2150,7 +2150,12 @@ class Deployer:
                         "it and keep the mounts in blueprint.yml under requiredResources."
                         + breaking_change("dive-source-mounts-from-manifest")
                     )
-                found = required_databases_export(source, statement_may_follow=True)
+                try:
+                    found = required_databases_export(source, statement_may_follow=True)
+                except ValidationError:
+                    # A single-line export that is not a static array is removed by the line pattern and
+                    # deploys as before. Its aliases cannot be read, so there is nothing to compare.
+                    found = None
                 exported = found[2] if found else None
                 declared = {str(item.get("alias")) for item in resources if isinstance(item, dict)}
                 missing = sorted({

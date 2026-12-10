@@ -1514,6 +1514,14 @@ def test_preflight_stops_a_dive_whose_source_cannot_take_the_rendered_mounts(tmp
     preflight('export const REQUIRED_DATABASES = [{ alias: "sales", path: "md:a" }];\n' + component, sales + [
         {"url": "md:ref", "alias": "ref"},
     ])
+    # A single-line export that is not a static array is removed by the line pattern, so it deploys as before.
+    for export in (
+        "export const REQUIRED_DATABASES = load();\n",
+        'export const REQUIRED_DATABASES = [{ alias: "sales", path: SHARE_URL }];\n',
+        'export const REQUIRED_DATABASES = [...BASE, { alias: "sales", path: "md:a" }];\n',
+        'export const REQUIRED_DATABASES = [{ alias: "sales", path: "md:a" }] satisfies Mount[];\n',
+    ):
+        preflight(export + component, sales)
     bundled = "var REQUIRED_DATABASES = [];\nexport { REQUIRED_DATABASES, Dive as default };\nfunction Dive() {}\n"
     with pytest.raises(ValidationError, match=r"binds REQUIRED_DATABASES with `export \{ REQUIRED_DATABASES \}`"):
         preflight(bundled, sales)
