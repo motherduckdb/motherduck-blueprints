@@ -1433,11 +1433,90 @@ def test_deployed_dive_source_declares_its_rendered_mounts(tmp_path: Path) -> No
     assert Deployer._dive_content_sql(str(path), []) == Deployer._dive_content_sql(str(path))
 
 
-def test_other_required_databases_declarations_are_found() -> None:
-    from md_blueprints.deploy import _OTHER_REQUIRED_DATABASES_DECLARATION, strip_required_databases_export
+def test_other_required_databases_bindings_are_found() -> None:
+    from md_blueprints.deploy import other_required_databases_binding, strip_required_databases_export
 
-    bundled = "var REQUIRED_DATABASES = [\n  { type: \"share\", path: \"md:_share/a/1\", alias: \"a\" }\n];\nexport {\n  REQUIRED_DATABASES\n};\n"
-    assert _OTHER_REQUIRED_DATABASES_DECLARATION.search(strip_required_databases_export(bundled))
-    assert _OTHER_REQUIRED_DATABASES_DECLARATION.search("export let REQUIRED_DATABASES = [];\n")
-    plain = "export const REQUIRED_DATABASES = [];\nconst REQUIRED_DATABASES_BY_ENV = {};\nexport default 1;\n"
-    assert not _OTHER_REQUIRED_DATABASES_DECLARATION.search(strip_required_databases_export(plain))
+    def binding(source: str) -> str | None:
+        return other_required_databases_binding(strip_required_databases_export(source))
+
+    component = "export default function Dive() { return null; }\n"
+    # Each of these would be declared or exported twice once deploy writes its own export.
+    for source in (
+        'var REQUIRED_DATABASES = [\n  { type: "share", path: "md:_share/a/1", alias: "a" }\n];\nexport {\n  REQUIRED_DATABASES\n};\n',
+        "export let REQUIRED_DATABASES = [];\n" + component,
+        # A minified bundle: one line, a renamed specifier, no declaration of the name.
+        'var e=[{type:"share",path:"md:_share/a/1",alias:"a"}];function t(){return null}export{e as REQUIRED_DATABASES,t as default};',
+        'import{jsx as r}from"react/jsx-runtime";var REQUIRED_DATABASES=[];export default function t(){return r("p",{})}',
+        "const mounts = [];\nexport { mounts as REQUIRED_DATABASES };\n" + component,
+        "var first = 1, REQUIRED_DATABASES = [];\n" + component,
+        "let first = [1, 2],\n  second = { a: 1 },\n  REQUIRED_DATABASES = [];\n" + component,
+        'import { REQUIRED_DATABASES } from "./mounts";\n' + component,
+        'import { mounts as REQUIRED_DATABASES } from "./mounts";\n' + component,
+        'export * as REQUIRED_DATABASES from "./mounts";\n' + component,
+        "function REQUIRED_DATABASES() {}\n" + component,
+    ):
+        assert binding(source), source
+    # None of these binds the name at module scope, so prepending the export gives valid source.
+    for source in (
+        "export const REQUIRED_DATABASES = [];\nconst REQUIRED_DATABASES_BY_ENV = {};\nexport default 1;\n",
+        "export default function Dive() {\n  const REQUIRED_DATABASES = [];\n  return REQUIRED_DATABASES.length;\n}\n",
+        "var REQUIRED_DATABASES$1 = [];\nexport { REQUIRED_DATABASES$1 as mounts };\n" + component,
+        "/*\n  const REQUIRED_DATABASES = [];\n  export { REQUIRED_DATABASES };\n*/\n" + component,
+        "// var REQUIRED_DATABASES = [];\n" + component,
+        'const note = "export { REQUIRED_DATABASES }";\nconst other = `var REQUIRED_DATABASES = ${note}`;\n' + component,
+        'import { REQUIRED_DATABASES as mounts } from "./mounts";\n' + component,
+        "const config = { REQUIRED_DATABASES: [] };\nconst names = [first, REQUIRED_DATABASES_BY_ENV];\n" + component,
+        "const pattern = /['\"]var REQUIRED_DATABASES/;\n" + component,
+        "export default function Dive() {\n  return <p>Don't declare {'var REQUIRED_DATABASES'} here</p>;\n}\n",
+    ):
+        assert binding(source) is None, source
+    # When JSX text unbalances the scanner, a module-scope statement is still found at the start of its line.
+    lost = "export default function Dive() {\n  return <p>:( it's {\n    1}</p>;\n}\n"
+    assert binding(lost) is None
+    assert binding(lost + "var REQUIRED_DATABASES = [];\n") == "var REQUIRED_DATABASES"
+
+
+def test_required_databases_export_is_removed_without_the_code_around_it() -> None:
+    from md_blueprints.deploy import strip_required_databases_export
+
+    # Another statement on the same line stays.
+    assert strip_required_databases_export(
+        'export const REQUIRED_DATABASES = [{ alias: "a" }]; export default function Dive() { return null; }\n'
+    ) == "export default function Dive() { return null; }\n"
+    assert strip_required_databases_export(
+        'import a from"b";export const REQUIRED_DATABASES=[{alias:"a"}]as const;export default function t(){return a}'
+    ) == 'import a from"b";export default function t(){return a}'
+    # An indented multi-line export is removed whole, not only its first line.
+    assert strip_required_databases_export(
+        "  export const REQUIRED_DATABASES = [\n    { alias: 'a' },\n  ];\nexport default 1;\n"
+    ) == "export default 1;\n"
+    with pytest.raises(ValidationError, match="REQUIRED_DATABASES must be a static array"):
+        strip_required_databases_export("  export const REQUIRED_DATABASES = [\n    { alias: ALIAS },\n  ];\n")
+
+
+def test_preflight_stops_a_dive_whose_source_cannot_take_the_rendered_mounts(tmp_path: Path) -> None:
+    def preflight(source: str, resources: list[dict[str, str]]) -> None:
+        path = tmp_path / "dive.tsx"
+        path.write_text(source, encoding="utf-8")
+        Deployer._preflight_dive_sources([RenderedBlueprint(
+            name="sales", title="Sales", description="", shares={}, flights={}, contexts={},
+            dives={"overview": {"sourcePath": str(path), "requiredResources": resources}},
+        )])
+
+    component = "export default function Dive() { return null; }\n"
+    sales = [{"url": "md:_share/sales/1", "alias": "sales"}]
+    both = 'export const REQUIRED_DATABASES = [{ alias: "sales", path: "md:a" }, { alias: "ref", path: "md:b" }];\n'
+    # The deployed Dive attaches only what requiredResources declares, so `ref` would stop resolving.
+    with pytest.raises(ValidationError, match=r"sales\.overview: .* mounts ref, which requiredResources does not"):
+        preflight(both + component, sales)
+    preflight(both + component, sales + [{"url": "md:ref", "alias": "ref"}])
+    # A manifest may declare more than the local preview mounts.
+    preflight('export const REQUIRED_DATABASES = [{ alias: "sales", path: "md:a" }];\n' + component, sales + [
+        {"url": "md:ref", "alias": "ref"},
+    ])
+    bundled = "var REQUIRED_DATABASES = [];\nexport { REQUIRED_DATABASES, Dive as default };\nfunction Dive() {}\n"
+    with pytest.raises(ValidationError, match=r"binds REQUIRED_DATABASES with `export \{ REQUIRED_DATABASES \}`"):
+        preflight(bundled, sales)
+    # With no mounts nothing is written into the source, so both are deployed as before.
+    preflight(bundled, [])
+    preflight(both + component, [])

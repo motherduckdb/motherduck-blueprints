@@ -158,9 +158,23 @@ def quote_name(value: object) -> str:
     return '"' + str(value).replace('"', '""') + '"'
 
 
-_REQUIRED_DATABASES_EXPORT = re.compile(r"^export const REQUIRED_DATABASES\s*(?::(?:=>|[^=])+?)?=(?!>)\s*", re.MULTILINE)
+# The export starts a line, indented or not, or follows a `;` on the same line, as in a one-line bundle.
+_REQUIRED_DATABASES_EXPORT = re.compile(
+    r"(?:^[ \t]*|(?<=;)[ \t]*)export const REQUIRED_DATABASES\s*(?::(?:=>|[^=])+?)?=(?!>)\s*", re.MULTILINE
+)
 _LEGACY_REQUIRED_DATABASES_LINE = re.compile(r"export const REQUIRED_DATABASES\b[^\n]*(?:\n|$)")
-_OTHER_REQUIRED_DATABASES_DECLARATION = re.compile(r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+REQUIRED_DATABASES\b", re.MULTILINE)
+_NAME = r"(?<![\w$.])REQUIRED_DATABASES(?![\w$])"
+_REQUIRED_DATABASES_NAME = re.compile(_NAME)
+_EXPORT_LIST = re.compile(r"(?<![\w$.])export\s*\{([^}]*)\}")
+_EXPORT_NAMESPACE = re.compile(r"(?<![\w$.])export\s*\*\s*as\s+" + _NAME)
+_IMPORT_CLAUSE = re.compile(r"(?<![\w$.])import\s+(?!type\b)([^;=()]*?)(?<![\w$.])from(?![\w$])")
+_DECLARATION_KEYWORD = re.compile(r"(?<![\w$.])(?:const|let|var|class|function\s*\*?)\s*$")
+_BINDING_KEYWORD = re.compile(r"(?<![\w$.])(?:const|let|var)(?![\w$])")
+_LINE_START_DECLARATION = re.compile(
+    r"^(?:export\s+)?(?:const|let|var|class|function\s*\*?)\s+" + _NAME, re.MULTILINE
+)
+# A `/` after one of these starts a regular expression, not a division. `<` and `>` are left out for JSX tags.
+_REGEX_MAY_FOLLOW = frozenset("(,=:[!&|?{};+-*%~^")
 OTHER_BRANCH_PREVIEW = "other-branch preview"
 FLIGHT_RUN_DEFAULT_POLL_ATTEMPTS = 60
 ACCESS_TOKEN_WARNING_DAYS = 14
@@ -187,11 +201,14 @@ AUTHORITATIVE_NOTE = (
 )
 
 
-def required_databases_export(source: str, start: int = 0) -> tuple[int, int, object] | None:
-    """Locate a static ``export const REQUIRED_DATABASES = ...`` at a line start.
+def required_databases_export(
+    source: str, start: int = 0, *, statement_may_follow: bool = False
+) -> tuple[int, int, object] | None:
+    """Locate a static ``export const REQUIRED_DATABASES = ...`` at a line start or after a ``;``.
 
-    Returns ``(start, end, value)`` where ``end`` includes the trailing ``;`` and line
-    break. The value is parsed with JSON5, so JavaScript object syntax, comments,
+    Returns ``(start, end, value)`` where ``start`` includes the indentation and ``end``
+    includes the trailing ``;`` and the line break. With ``statement_may_follow``, another
+    statement may follow the ``;`` on the same line, and ``end`` then stops after the ``;``. The value is parsed with JSON5, so JavaScript object syntax, comments,
     trailing commas, ``as const`` and multi-line arrays are supported without
     evaluating code.
     """
@@ -202,6 +219,9 @@ def required_databases_export(source: str, start: int = 0) -> tuple[int, int, ob
     if error:
         raise ValidationError("REQUIRED_DATABASES must be a static array")
     suffix = re.match(r"[ \t]*(?:as[ \t]+const)?[ \t]*;?[ \t]*(?://[^\n]*)?(?:\r?\n|$)", source[end:])
+    if suffix is None and statement_may_follow:
+        # Another statement follows the `;` on the same line: the export ends at the `;`.
+        suffix = re.match(r"[ \t]*(?:as[ \t]+const)?[ \t]*;[ \t]*", source[end:])
     if suffix is None:
         raise ValidationError("Unsupported expression after REQUIRED_DATABASES")
     return match.start(), end + suffix.end(), value
@@ -212,13 +232,14 @@ def strip_required_databases_export(source: str) -> str:
 
     Single-line exports are removed exactly as before (the legacy line regex).
     Multi-line static exports are removed as a whole instead of leaving the array
-    body behind.
+    body behind, indented or not. When another statement follows the export on its
+    line, only the export is removed.
     """
     result = source
     position = 0
     while True:
         try:
-            found = required_databases_export(result, position)
+            found = required_databases_export(result, position, statement_may_follow=True)
         except ValidationError:
             match = _REQUIRED_DATABASES_EXPORT.search(result, position)
             if match is None:
@@ -235,12 +256,161 @@ def strip_required_databases_export(source: str) -> str:
         if found is None:
             break
         start, end, _ = found
-        if "\n" in result[start:end].rstrip("\r\n"):
+        ends_its_line = end == len(result) or result[end - 1] == "\n"
+        if "\n" in result[start:end].rstrip("\r\n") or not ends_its_line:
+            # The legacy line removal would leave the array body behind, or take the statement that follows.
             result = result[:start] + result[end:]
             position = start
         else:
             position = end
     return _LEGACY_REQUIRED_DATABASES_LINE.sub("", result)
+
+
+def _javascript_code(source: str) -> str:
+    """``source`` with comments and the text of strings, templates and regular expressions blanked.
+
+    The result has the same length and line breaks, so offsets and columns still match.
+    Code inside a template's ``${...}`` is kept. This is a scanner, not a parser: an
+    apostrophe in JSX text reads as a string up to the end of its line.
+    """
+    out = list(source)
+    size = len(source)
+
+    def blank(start: int, end: int) -> None:
+        for index in range(start, end):
+            if out[index] != "\n":
+                out[index] = " "
+
+    def template_text(start: int) -> tuple[int, bool]:
+        """Blank template text from ``start``; return where code resumes and whether a ``${`` opened."""
+        index = start
+        while index < size:
+            if source[index] == "\\":
+                index += 2
+            elif source[index] == "`":
+                blank(start, index + 1)
+                return index + 1, False
+            elif source.startswith("${", index):
+                blank(start, index + 2)
+                return index + 2, True
+            else:
+                index += 1
+        blank(start, size)
+        return size, False
+
+    substitutions: list[int] = []  # open braces inside each enclosing `${...}`
+    previous = ""  # the last character of code, to tell a regular expression from a division
+    index = 0
+    while index < size:
+        char = source[index]
+        if source.startswith("//", index):
+            end = source.find("\n", index)
+            end = size if end == -1 else end
+            blank(index, end)
+            index = end
+        elif source.startswith("/*", index):
+            end = source.find("*/", index + 2)
+            end = size if end == -1 else end + 2
+            blank(index, end)
+            index = end
+        elif char in "\"'":
+            end = index + 1
+            while end < size and source[end] not in (char, "\n"):
+                end += 2 if source[end] == "\\" else 1
+            end = min(end + 1, size)
+            blank(index, end)
+            previous, index = '"', end
+        elif char == "`":
+            index, opened = template_text(index + 1)
+            if opened:
+                substitutions.append(0)
+            previous = '"'
+        elif char == "/" and (previous == "" or previous in _REGEX_MAY_FOLLOW):
+            end, in_class = index + 1, False
+            while end < size and source[end] != "\n" and (in_class or source[end] != "/"):
+                if source[end] == "\\":
+                    end += 1
+                elif source[end] == "[":
+                    in_class = True
+                elif source[end] == "]":
+                    in_class = False
+                end += 1
+            end = min(end + 1, size)
+            blank(index, end)
+            previous, index = '"', end
+        else:
+            if substitutions and char == "{":
+                substitutions[-1] += 1
+            elif substitutions and char == "}":
+                if substitutions[-1] == 0:
+                    substitutions.pop()
+                    out[index] = " "
+                    index, opened = template_text(index + 1)
+                    if opened:
+                        substitutions.append(0)
+                    previous = '"'
+                    continue
+                substitutions[-1] -= 1
+            if not char.isspace():
+                previous = char
+            index += 1
+    return "".join(out)
+
+
+def other_required_databases_binding(source: str) -> str | None:
+    """How ``source`` binds or exports ``REQUIRED_DATABASES`` at module scope, or ``None`` when it does not.
+
+    Deploy writes its own ``export const REQUIRED_DATABASES``. A second export of the
+    name, or another module-scope binding of it, makes the deployed module a syntax
+    error. Call this on source the static export has already been removed from. A
+    variable inside a function, a longer name such as ``REQUIRED_DATABASES$1``, and
+    text in comments or strings are not bindings.
+    """
+    code = _javascript_code(source)
+    for match in _EXPORT_LIST.finditer(code):
+        for specifier in match.group(1).split(","):
+            names = specifier.split()
+            if names and names[-1] == "REQUIRED_DATABASES":
+                return "export { " + " ".join(names) + " }"
+    if _EXPORT_NAMESPACE.search(code):
+        return "export * as REQUIRED_DATABASES"
+    for match in _IMPORT_CLAUSE.finditer(code):
+        clause = match.group(1)
+        for specifier in re.sub(r"[{}]", ",", clause).split(","):
+            names = specifier.split()
+            if names and names[-1] == "REQUIRED_DATABASES":
+                return "import " + " ".join(clause.split())
+    depths: list[int] = []
+    depth = 0
+    balanced = True
+    for char in code:
+        if char in "})]":
+            depth -= 1
+            balanced = balanced and depth >= 0
+        depths.append(depth)
+        if char in "{([":
+            depth += 1
+    if not balanced or depth != 0:
+        # The scanner lost count, so a module-scope statement is taken to start its line.
+        found = _LINE_START_DECLARATION.search(code)
+        return " ".join(found.group(0).split()) if found else None
+    for match in _REQUIRED_DATABASES_NAME.finditer(code):
+        if depths[match.start()] != 0:
+            continue
+        before = code[:match.start()]
+        keyword = _DECLARATION_KEYWORD.search(before)
+        if keyword:
+            return " ".join((keyword.group(0) + "REQUIRED_DATABASES").split())
+        if before.rstrip().endswith(","):
+            # A later declarator, as in `var a = 1, REQUIRED_DATABASES = [...]`.
+            statement_start = max(
+                (index for index in range(match.start() - 1, -1, -1) if code[index] == ";" and depths[index] == 0),
+                default=-1,
+            ) + 1
+            for head in _BINDING_KEYWORD.finditer(code, statement_start, match.start()):
+                if depths[head.start()] == 0:
+                    return head.group(0) + " ..., REQUIRED_DATABASES"
+    return None
 
 
 def required_databases_declaration(mounts: list[tuple[str, str]]) -> str:
@@ -1952,7 +2122,7 @@ class Deployer:
 
     @staticmethod
     def _preflight_dive_sources(rendered: list[RenderedBlueprint]) -> None:
-        """Fail before any write when a Dive's REQUIRED_DATABASES export cannot be removed cleanly."""
+        """Fail before any write when a Dive's REQUIRED_DATABASES cannot be replaced by its rendered mounts."""
         for blueprint in rendered:
             for key, dive in blueprint.dives.items():
                 if dive.get("deploy") is False:
@@ -1967,13 +2137,32 @@ class Deployer:
                     raise ValidationError(
                         f"Dive {blueprint.name}.{key}: {exc}." + breaking_change("dive-required-databases-static")
                     ) from exc
-                if dive.get("requiredResources") and _OTHER_REQUIRED_DATABASES_DECLARATION.search(stripped):
-                    # Deploy writes its own export, and a second declaration of the name is a syntax error.
+                resources = dive.get("requiredResources")
+                if not isinstance(resources, list) or not resources:
+                    # Nothing is written into the source, so it is deployed as before.
+                    continue
+                binding = other_required_databases_binding(stripped)
+                if binding:
+                    # Deploy writes its own export, and a second binding of the name is a syntax error.
                     raise ValidationError(
-                        f"Dive {blueprint.name}.{key}: the source declares REQUIRED_DATABASES in a form deploy cannot "
-                        "replace, such as `var REQUIRED_DATABASES` with `export { REQUIRED_DATABASES }` from a bundler. "
-                        "Next: write it as `export const REQUIRED_DATABASES = [...]`, or remove it and keep the mounts "
-                        "in blueprint.yml under requiredResources"
+                        f"Dive {blueprint.name}.{key}: the source binds REQUIRED_DATABASES with `{binding}`, a form "
+                        "deploy cannot replace. Next: write it as `export const REQUIRED_DATABASES = [...]`, or remove "
+                        "it and keep the mounts in blueprint.yml under requiredResources."
+                        + breaking_change("dive-source-mounts-from-manifest")
+                    )
+                found = required_databases_export(source, statement_may_follow=True)
+                exported = found[2] if found else None
+                declared = {str(item.get("alias")) for item in resources if isinstance(item, dict)}
+                missing = sorted({
+                    str(item["alias"]) for item in exported if isinstance(item, dict) and item.get("alias")
+                } - declared) if isinstance(exported, list) else []
+                if missing:
+                    # The deployed Dive attaches only what requiredResources declares.
+                    raise ValidationError(
+                        f"Dive {blueprint.name}.{key}: the source's REQUIRED_DATABASES mounts "
+                        f"{', '.join(missing)}, which requiredResources does not declare, so the deployed Dive could "
+                        "not query it. Next: add it to requiredResources in blueprint.yml, or remove it from the source."
+                        + breaking_change("dive-source-mounts-from-manifest")
                     )
 
     def _preflight_flight_instance_types(self, rendered: list[RenderedBlueprint]) -> None:
