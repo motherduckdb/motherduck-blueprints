@@ -12,6 +12,15 @@ Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, *
 
 ## v0.12.0
 
+### verify-managed-access
+
+- **Changed in:** v0.12.0
+- **What changed:** Previously, a live object could pass verification even if the plan still proposed grant or share filter changes. `verify` and the default deploy postcheck now check declared Flight, Dive, Guide and share grants, Guide organization access, and share `includePattern` when managed. Missing grants, extra authoritative grants, different settings and unreadable managed state fail verification. Extra additive grants are allowed.
+- **Symptom:** A previously green check can now report `Verification found` or `Verification could not check`. A postcheck failure after deployment means writes already ran. Blueprints does not roll them back. Preflight errors still stop deployment before any write.
+- **Find:** Run `make verify NAME=<package>` and `make plan NAME=<package>` with the same target and deployment identity. For a preview, add the same `BRANCH=<branch>` to both commands.
+- **Fix:** Check the identity's ability to list grantees, confirm which tool owns the grants, and review the plan before redeploying. If another tool manages user and role grants, omit `grants` on that resource. A Guide's `access` always controls organization access. Run `verify` again after correcting the live state.
+- **Implemented in:** `md_blueprints.deploy.Deployer._verify_rendered`, `_plan_object_grants`, `_plan_guide_access` and `_managed_share_plan`.
+
 ### development-audit-python-version
 
 - **Changed in:** v0.12.0

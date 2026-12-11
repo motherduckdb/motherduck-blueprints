@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -493,7 +493,7 @@ class PlanRecord:
     current_status: str | None = None
     desired_status: str | None = None
     # Internal to verification. The JSON plan contract stays unchanged.
-    grant_drift: str = ""
+    access_issues: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -659,11 +659,12 @@ class Deployer:
         self, rendered: list[RenderedBlueprint], expected: list[PlanRecord] | None = None,
     ) -> list[PlanRecord]:
         actual = self._build_deploy_plan(rendered)
-        self.ensure_plan_succeeds(actual)
+        self.ensure_plan_succeeds(actual, verification=True)
         baseline = self._index_by_resource(expected or [])
         observed = self._index_by_resource(actual)
         # Report every mismatch at once, so one run shows everything that needs attention.
         problems: list[str] = []
+        access_problems: list[str] = []
         for key, previous in baseline.items():
             if previous.action not in {"validated_only", "skipped"} and key not in observed:
                 problems.append(f"Verification omitted resource {'.'.join(key)}")
@@ -682,8 +683,12 @@ class Deployer:
                 desired_status = before.current_status or ("draft" if before.action == "create" else None)
             if desired_status and record.current_status != desired_status:
                 problems.append(f"{record.blueprint}.{record.key} status is {record.current_status}, expected {desired_status}")
-            if record.grant_drift:
-                problems.append(f"{label} grants differ from the manifest: {record.grant_drift}")
+            access_problems.extend(f"{label} {issue}" for issue in record.access_issues)
+            # Managed shares alone use "update" for a pending policy change or
+            # unreadable state. Other resource types also use it for a match.
+            if record.type == "share" and record.action == "update":
+                access_problems.append(f"{label} could not confirm the share policy: {record.notes}")
+        problems.extend(access_problems)
         if problems:
             checked = sum(record.action not in {"validated_only", "skipped"} for record in actual)
             raise ValidationError(
@@ -691,6 +696,7 @@ class Deployer:
                 f"across {PlanFormatter._count(checked, 'checked resource')}:\n"
                 + "\n".join(f"- {problem}" for problem in problems)
                 + "\nNext: run plan for the same target to see what deploy would change, then deploy or update the manifests."
+                + (breaking_change("verify-managed-access") if access_problems else "")
             )
         return [
             replace(record, action="verified", notes="live identity and dependencies verified")
@@ -837,7 +843,7 @@ class Deployer:
         self.ensure_plan_succeeds(records)
         self._apply_cleanup_plan(records)
 
-    def ensure_plan_succeeds(self, records: list[PlanRecord]) -> None:
+    def ensure_plan_succeeds(self, records: list[PlanRecord], *, verification: bool = False) -> None:
         identities: set[tuple[str, str]] = set()
         for record in records:
             if record.id and record.action == "update":
@@ -850,6 +856,11 @@ class Deployer:
             return
         # One line per resource, so several problems stay readable in logs and the job summary.
         details = "\n".join(f"- {record.blueprint}.{record.type}.{record.key}: {record.notes}" for record in errors)
+        if verification:
+            raise ValidationError(
+                f"Verification could not check {PlanFormatter._count(len(errors), 'resource')}:\n{details}"
+                + breaking_change("verify-managed-access")
+            )
         raise ValidationError(
             f"Plan contains errors: {PlanFormatter._count(len(errors), 'resource')} cannot be applied, so nothing "
             f"was changed.\n{details}"
@@ -1612,23 +1623,30 @@ class Deployer:
         if record.action != "update" or not record.id:
             return record
         owner = self._guide_sharing_owner if self._shares_guide(guide) else None
-        if owner is None and guide.get("access") == "organization":
-            return record
         try:
             rows = self._query_rows(f"SELECT access, owner_name FROM MD_GET_GUIDE(id := {sql_string(record.id)}::UUID)")
         except CommandError:
             if owner is not None:
                 raise
-            return record
-        if owner is not None and (len(rows) != 1 or rows[0][1] != owner):
+            rows = []
+        if owner is not None and (len(rows) != 1 or len(rows[0]) < 2 or rows[0][1] != owner):
             record.action = "error"
             record.notes = "Builders can share only Guides they own. Use the Guide owner's deployment identity"
-        elif rows and rows[0] and rows[0][0] == "organization" and guide.get("access", "user") == "user":
-            note = (
-                "deploy removes organization access. Named grants are separate. "
-                "Set access: organization to keep it shared"
-            )
-            record.notes = f"{record.notes}; {note}" if record.notes else note
+            return record
+        desired = guide.get("access", "user")
+        live = rows[0][0] if len(rows) == 1 and rows[0] else None
+        if live != desired:
+            record.access_issues.append(f"access is {live or 'unknown'}, expected {desired}")
+            if live == "organization":
+                note = (
+                    "deploy removes organization access. Named grants are separate. "
+                    "Set access: organization to keep it shared"
+                )
+            elif live == "user":
+                note = "deploy shares this Guide with the organization"
+            else:
+                note = "could not read live Guide access"
+            record.notes = "; ".join(part for part in (record.notes, note) if part)
         return record
 
     def _guide_reference_plan_error(
@@ -2330,12 +2348,13 @@ class Deployer:
                 )
                 return
             grant_note = f"{privilege} grants will be reconciled; current grants could not be read at plan time"
+            record.access_issues.append(f"could not list {privilege} grants. Check the deployment identity and client version")
             if grants.get("mode") == "authoritative":
                 grant_note += f"; {AUTHORITATIVE_NOTE}"
         else:
             grant_note = self._object_grant_plan_note(kind, grants, record.id, additions, revocations)
-            if kind == "guide" and (additions or revocations):
-                record.grant_drift = grant_note
+            if additions or revocations:
+                record.access_issues.append(f"grants differ from the manifest: {grant_note}")
         record.notes = "; ".join(note for note in (record.notes, grant_note) if note)
 
     def _current_object_grantees(self, kind: str, object_id: str) -> tuple[set[str], set[str], bool]:

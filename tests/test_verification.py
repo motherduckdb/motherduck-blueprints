@@ -44,15 +44,16 @@ def test_failed_preflight_blocks_all_writes_even_when_postcheck_disabled(
     ([], "Verification omitted"),
     ([record(resource_id="replacement")], "changed identity"),
     ([record(action="create", resource_id=None)], "not present"),
-    ([record(action="error")], "Plan contains errors"),
+    ([record(action="error")], "Verification could not check"),
     ([record(kind="input", action="pending")], "not present"),
 ])
 def test_postcheck_fails_cd_after_wrong_or_missing_state(
     monkeypatch: pytest.MonkeyPatch, after: list[PlanRecord], expected_message: str,
 ) -> None:
     deployer, writes = deployment(monkeypatch, [record(kind=after[0].type if after else "flight")], after)
-    with pytest.raises(CommandError, match=f"(?s)Deployment applied, but verification failed.*{expected_message}"):
+    with pytest.raises(CommandError, match=f"(?s)Deployment applied, but verification failed.*{expected_message}") as exc:
         deployer.deploy(target="prod", branch=None, names=None)
+    assert "nothing was changed" not in str(exc.value)
     assert writes == ["apply"]
 
 

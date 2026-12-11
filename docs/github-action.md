@@ -88,7 +88,7 @@ This minimal workflow runs only when you request it. For automatic PR previews, 
 | `root` | Checkout directory | Project directory, such as `analytics`. Guides also supports plain SQL and dbt repositories. |
 | `dbt` | Empty | dbt project directory or `dbt_project.yml`, relative to the checkout. Only for `command: guides`. |
 | `args` | Empty | Advanced CLI flags, such as `--json`, `--offline`, or `--dry-run`. |
-| `verify-after-deploy` | `true` | Read back live identities, declared shares/inputs, and Dive status after deploy. Set `"false"` only to opt out of the postcheck. |
+| `verify-after-deploy` | `true` | Read back identities, shares, inputs, Dive status and managed access after deploy. Set `"false"` only to opt out of the postcheck. |
 | `python-version` | `3.11` | Python used to create the action's isolated environment. |
 
 Named inputs override matching flags in `args`. Existing workflows using only `args` continue to work. The action passes named inputs as literal argument values, including spaces and quotes.
@@ -230,7 +230,7 @@ The example intentionally scopes edits to `guides/` and suits small draft update
 
 Every `deploy` performs manifest validation, authorization preflights, and a fresh live plan before the first write. Missing bound IDs, owner mismatches, and duplicate update identities fail before any resource is changed. This check cannot be disabled.
 
-By default, deployment then reads back resource identities and checks declared shares/inputs and intended Dive status. Newly created IDs are captured and compared too. Verification results appear in the Actions summary; a failed postcheck fails the job and reports that deployment already ran. No automatic rollback is attempted.
+By default, deployment then reads back resource identities and checks declared shares/inputs and intended Dive status. Newly created IDs are captured and compared too. It verifies declared grants on Flights, Dives, Guides and shares, the organization access of Guides, and managed share filters. An additive grant list allows extra readers or runners. An authoritative list requires an exact match. An unreadable managed setting fails [verification](breaking-changes.md#verify-managed-access). Verification results appear in the Actions summary; a failed postcheck fails the job and reports that deployment already ran. No automatic rollback is attempted.
 
 For a separate read-only check of existing resources, including disabled imported bindings, use:
 

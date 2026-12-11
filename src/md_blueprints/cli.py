@@ -461,7 +461,7 @@ def _validate(options: argparse.Namespace) -> None:
             file=sys.stderr,
         )
     rendered = project.validated_targets(targets, branch=options.branch, allow_placeholder=True)
-    for warning in validation_warnings(project, rendered):
+    for warning in validation_warnings(project, rendered, targets=targets):
         print(f"warning: {warning}", file=sys.stderr)
     print(f"Validation passed for {len(project.all_blueprint_names())} blueprint(s).")
 

@@ -109,7 +109,7 @@ CI installs the local `md-blueprints` package and calls the package command for 
 
 The GitHub Action defaults to validation. Prefer named `target`, `branch`, `blueprints`, and `root` inputs in workflows; reserve `args` for advanced flags. Keep customer READMEs focused on the first deployment and put detailed options in `docs/`.
 
-Deployment always runs preflight before writes and verifies live identity/dependency/status results afterward by default. `verify` is read-only and checks disabled imported bindings too. Keep tests proving that invalid IDs/owners block all writes and that postcheck failures fail CD. Postcheck opt-out must never bypass preflight.
+Deployment always runs preflight before writes and verifies live identities, dependencies, Dive status, declared object and share grants, Guide access and managed share filters afterward by default. `verify` is read-only and checks disabled imported bindings too. Keep tests proving that invalid IDs/owners block all writes and that postcheck failures fail CD. Postcheck opt-out must never bypass preflight.
 
 ## Breaking changes
 
