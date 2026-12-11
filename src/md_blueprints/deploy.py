@@ -861,13 +861,10 @@ class Deployer:
         branch: str | None,
         names: list[str] | None,
     ) -> list[RenderedBlueprint]:
-        self.project.validate(targets=[target], branch=branch)
+        rendered = self.project.validated_targets([target], branch=branch)[target]
         self.target = target
         expanded_names = set(self.project.deployment_blueprint_names(target, names))
-        self.rendered_by_name = {
-            blueprint.name: blueprint
-            for blueprint in self.project.render_all(target, branch=branch)
-        }
+        self.rendered_by_name = {blueprint.name: blueprint for blueprint in rendered}
         return [blueprint for name, blueprint in self.rendered_by_name.items() if name in expanded_names]
 
     def _prepare_live_command(self, target: str, operation: str) -> None:
@@ -935,6 +932,15 @@ class Deployer:
         self.rendered_by_name.update({blueprint.name: blueprint for blueprint in rendered})
         records: list[PlanRecord] = []
         selected_names = {blueprint.name for blueprint in rendered}
+        # Producers and their consumers must see the same URL (including a missing
+        # share) in one read-only plan. Polling, writes and postchecks read afresh.
+        urls: dict[str, str] = {}
+
+        def share_url(name: str) -> str:
+            if name not in urls:
+                urls[name] = self._find_share_url(name)
+            return urls[name]
+
         managed_role_names = {
             str(role["name"])
             for blueprint in rendered
@@ -1077,7 +1083,7 @@ class Deployer:
                 records.append(record)
 
             for key, share in blueprint.shares.items():
-                url = self._find_share_url(str(share["name"]))
+                url = share_url(str(share["name"]))
                 grants = share.get("grants")
                 desired_grant_roles = (
                     {str(value) for value in grants.get("roles", [])}
@@ -1136,7 +1142,7 @@ class Deployer:
                 share_name = str(input_value["name"])
                 producer = str(input_value["blueprint"])
                 output = str(input_value["output"])
-                url = self._find_share_url(share_name)
+                url = share_url(share_name)
                 producer_selected = producer in selected_names
                 if url:
                     action = "present"

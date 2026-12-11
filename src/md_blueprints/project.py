@@ -212,6 +212,17 @@ class Project:
         self._topological_names = self._topological_sort()
 
     def validate(self, targets: list[str] | None = None, *, branch: str | None = None) -> bool:
+        self.validated_targets(targets, branch=branch, allow_placeholder=True)
+        return True
+
+    def validated_targets(
+        self, targets: list[str] | None = None, *, branch: str | None = None, allow_placeholder: bool = False,
+    ) -> dict[str, list[RenderedBlueprint]]:
+        """Render once per target for this validation and its caller, including comparison targets.
+
+        A placeholder branch is safe only for offline validation. Never retain mutable
+        render results across calls, where the branch or source files can change.
+        """
         target_names = targets or self.target_names()
         if not self.blueprints:
             raise ValidationError(
@@ -219,9 +230,17 @@ class Project:
                 "make new-project NAME=<name> (md-blueprints new project <name>), or check the include patterns."
             )
 
+        preview_branch = branch or ("feature/mock-test" if allow_placeholder else None)
+        by_target: dict[str, list[RenderedBlueprint]] = {}
+
+        def render(target: str) -> list[RenderedBlueprint]:
+            if target not in by_target:
+                by_target[target] = self.render_all(target, branch=preview_branch if target == "preview" else None)
+            return by_target[target]
+
         for target in target_names:
-            rendered_branch = (branch or "feature/mock-test") if target == "preview" else None
-            rendered = self.render_all(target, branch=rendered_branch)
+            rendered_branch = preview_branch if target == "preview" else None
+            rendered = render(target)
             self._validate_uniqueness(
                 target, rendered, placeholder_branch=rendered_branch if target == "preview" and not branch else None,
             )
@@ -237,13 +256,13 @@ class Project:
                 stable_target = self.preview_stable_target()
                 self._validate_preview_separation(
                     rendered,
-                    self.render_all(stable_target),
+                    render(stable_target),
                     stable_target=stable_target,
                 )
 
         if self.has_target("staging") and ({"staging", "prod"} & set(target_names)):
-            self._validate_staging_share_separation()
-        return True
+            self._validate_staging_share_separation(render("staging"), render("prod"))
+        return by_target
 
     def render_all(
         self,
@@ -255,8 +274,12 @@ class Project:
     ) -> list[RenderedBlueprint]:
         """Render blueprints. ``slug_override`` replaces ``target.branch_slug`` (legacy cleanup only)."""
         selected = {blueprint.name for blueprint in self._select_blueprints(names)}
+        # Inputs need their producers rendered first, but not the producers' other consumers.
+        needed = self._graph_closure(selected, self.dependencies) if names else selected
         rendered: dict[str, RenderedBlueprint] = {}
         for name in self._topological_names:
+            if name not in needed:
+                continue
             blueprint = self._blueprints_by_name[name]
             rendered[name] = self._render_blueprint(
                 blueprint,
@@ -1342,9 +1365,10 @@ class Project:
                         f"{guide.get('title')}"
                     )
 
-    def _validate_staging_share_separation(self) -> None:
-        staging = self.render_all("staging")
-        production = self.render_all("prod")
+    @staticmethod
+    def _validate_staging_share_separation(
+        staging: list[RenderedBlueprint], production: list[RenderedBlueprint],
+    ) -> None:
         staging_names = {
             str(share["name"]): f"{blueprint.name}.{key}"
             for blueprint in staging

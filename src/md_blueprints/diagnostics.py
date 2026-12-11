@@ -11,7 +11,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.version import InvalidVersion, Version
 
 from .deploy import required_databases_export, role_name_problem, strip_required_databases_export
-from .project import Project
+from .project import Project, RenderedBlueprint
 from .schema import ValidationError
 
 PACKAGE_ROOTS = ("flights", "dives", "guides", "roles", "projects", "blueprints")
@@ -159,14 +159,11 @@ def _refused_duckdb_pin(text: str) -> str | None:
     return None
 
 
-def flight_requirement_warnings(project: Project) -> list[str]:
+def flight_requirement_warnings(project: Project, rendered: list[RenderedBlueprint]) -> list[str]:
     """Flights whose requirements break their duckdb connection. MotherDuck installs only what requirements.txt lists."""
-    target = next((name for name in project.target_names() if name != "preview"), None)
-    if target is None:
-        return []
     duckdb_version = FLIGHT_DUCKDB_VERSION
     warnings: list[str] = []
-    for blueprint in project.render_all(target):
+    for blueprint in rendered:
         for key, flight in blueprint.flights.items():
             try:
                 source = Path(str(flight["sourcePath"])).read_text(encoding="utf-8")
@@ -192,13 +189,10 @@ def flight_requirement_warnings(project: Project) -> list[str]:
     return warnings
 
 
-def dive_source_warnings(project: Project) -> list[str]:
+def dive_source_warnings(project: Project, rendered: list[RenderedBlueprint]) -> list[str]:
     """REQUIRED_DATABASES problems that plan and deploy stop on, or that make the preview differ from MotherDuck."""
-    target = next((name for name in project.target_names() if name != "preview"), None)
-    if target is None:
-        return []
     warnings: list[str] = []
-    for blueprint in project.render_all(target):
+    for blueprint in rendered:
         for key, dive in blueprint.dives.items():
             if dive.get("deploy") is False:
                 continue
@@ -228,9 +222,16 @@ def dive_source_warnings(project: Project) -> list[str]:
     return warnings
 
 
-def validation_warnings(project: Project) -> list[str]:
+def validation_warnings(
+    project: Project, by_target: dict[str, list[RenderedBlueprint]] | None = None,
+) -> list[str]:
     """Non-fatal findings shared by validate and doctor."""
-    warnings: list[str] = role_name_warnings(project) + dive_source_warnings(project) + flight_requirement_warnings(project)
+    warnings = role_name_warnings(project)
+    target = next((name for name in project.target_names() if name != "preview"), None)
+    if target:
+        rendered = by_target[target] if by_target and target in by_target else project.render_all(target)
+        warnings.extend(dive_source_warnings(project, rendered))
+        warnings.extend(flight_requirement_warnings(project, rendered))
     legacy = legacy_context_blueprints(project)
     if legacy:
         warnings.append(

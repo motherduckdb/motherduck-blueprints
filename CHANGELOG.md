@@ -6,6 +6,8 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+- Commands reuse rendered targets within a single validation pass. A named render resolves its upstream inputs without rebuilding unrelated packages. Plans look up each share URL once, and deployment and verification still read fresh values. When available, PyYAML's LibYAML parser speeds up manifest loading with the same safe constructor and duplicate-key checks.
+
 - Mock, scaffold and package smoke tests use isolated source copies. They leave local build outputs and Python caches in place and skip preview credentials, installed dependencies and generated files.
 - The development extra uses a patched `filelock` for `pip-audit`. [Running the auditor now requires Python 3.11 or newer](docs/breaking-changes.md#development-audit-python-version). The CLI, deployment runtime and tests continue to support Python 3.10.
 
