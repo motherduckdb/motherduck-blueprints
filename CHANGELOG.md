@@ -6,6 +6,9 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+- Mock, scaffold and package smoke tests use isolated source copies. They leave local build outputs and Python caches in place and skip preview credentials, installed dependencies and generated files.
+- The development extra uses a patched `filelock` for `pip-audit`. [Running the auditor now requires Python 3.11 or newer](docs/breaking-changes.md#development-audit-python-version). The CLI, deployment runtime and tests continue to support Python 3.10.
+
 - Blueprints 0.12.0 pins MotherDuck CLI `v2.0.1-2026-12-238`. Run `make install-deploy` after upgrading. Builders can now share the Guides they own. Custom role administration and Dive endorsements still require admin.
 - Guides support optional `grants.roles` and `grants.users` for named readers. Plan lists changes, deploy revokes before updating content and grants afterwards, and verification checks the result. Omitting `grants` preserves named readers. The existing `access` field controls only the organization grant. See [Guide sharing](docs/blueprint-yml-reference.md#guides).
 

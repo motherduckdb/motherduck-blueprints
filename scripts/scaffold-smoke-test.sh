@@ -17,13 +17,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-rsync -a \
-  --exclude .git \
-  --exclude .venv \
-  --exclude .dive-preview/.env \
-  --exclude .dive-preview/dist \
-  --exclude .dive-preview/node_modules \
-  "$REPO_ROOT/" "$SCAFFOLD_ROOT/"
+python3 "$SCRIPT_DIR/copy_smoke_source.py" "$REPO_ROOT" "$SCAFFOLD_ROOT"
 
 echo "==> Creating generated blueprint example"
 make -C "$SCAFFOLD_ROOT" new-project NAME="$EXAMPLE_NAME"
