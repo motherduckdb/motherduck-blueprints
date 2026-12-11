@@ -253,3 +253,19 @@ fi
         },
         text=True, capture_output=True,
     )
+
+
+def test_release_dispatch_checks_hosted_permissions_only_on_main_without_publishing() -> None:
+    jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/release.yaml").read_text(encoding="utf-8"))["jobs"]
+    preflight = jobs["release-preflight"]
+    assert "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')" in preflight["if"]
+    assert "startsWith(github.ref, 'refs/tags/v')" in preflight["if"]
+    check = next(s for s in preflight["steps"] if s.get("name") == "Check external publishing setup")
+    assert check["run"] == "make release-external-check"
+    assert check["env"]["TEMPLATE_PUSH_TOKEN"] == "${{ secrets.BLUEPRINTS_TEMPLATE_PUSH_TOKEN }}"
+    order = next(s for s in preflight["steps"] if s.get("id") == "order")
+    assert order["if"] == "startsWith(github.ref, 'refs/tags/v')"
+    for job in ("publish-template", "finalize-release"):
+        assert jobs[job]["if"] == (
+            "github.repository == 'motherduckdb/motherduck-blueprints' && startsWith(github.ref, 'refs/tags/v')"
+        )

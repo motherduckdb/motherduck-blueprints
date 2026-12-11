@@ -35,7 +35,7 @@ CI runs `scripts/check-version-available.sh` on every pull request and `main` pu
 ### Cutting a release
 
 1. Open a release pull request that replaces `RELEASE_NOTES.md` with the new notes and moves the `Unreleased` changelog entries under `## vX.Y.Z - YYYY-MM-DD`. The notes must end with `**Full diff:** .../compare/vPREVIOUS...vX.Y.Z`, which `make release-check` enforces. Link each Compatibility item to its `docs/breaking-changes.md` entry.
-2. Run the checks below, then merge the pull request after CI passes.
+2. Run the local checks below, then merge the pull request after CI passes. On the exact merged commit, run `gh workflow run release.yaml --ref main`. Confirm that **Validate and Build Release** and **Verify Release Setup and Tag** pass for that SHA. This runs `make release-external-check` with the template publishing credential already stored in GitHub. Both publishing jobs stay skipped on a branch run. Do not copy the token locally.
 3. Tag the merge commit on `main` with an annotated tag and push only that tag:
 
    ```bash
@@ -46,11 +46,10 @@ CI runs `scripts/check-version-available.sh` on every pull request and `main` pu
 
 4. Watch **Release MotherDuck Blueprints**. No approval is needed. Afterwards, check that the GitHub Release is marked Latest, `v0` points at the tag, and `motherduckdb/blueprints-template` has a `Generate template for vX.Y.Z` commit.
 
-Before creating a release tag:
+#### Local checks for the release candidate
 
 ```bash
 make release-check TAG=vX.Y.Z
-make release-external-check
 make validate
 make mock-test
 make package-smoke
