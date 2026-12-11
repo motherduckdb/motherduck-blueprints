@@ -16,8 +16,8 @@ resources:
       topic: data-sources/wikipedia-pageviews
       description: Grain, columns, and query patterns for the daily Wikipedia pageviews table. Read before querying it.
       source: guide.md
-      # user keeps the Guide private to the deployment identity. organization shares it with
-      # everyone and needs a deployment identity with the admin role.
+      # A new Guide starts private. user removes organization access on subsequent
+      # deploys and preserves grants to individual users and roles.
       access: user
       deploy: true
       # References let an agent that finds the table, the Flight, or the Dive find this Guide.

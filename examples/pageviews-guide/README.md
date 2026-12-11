@@ -25,7 +25,7 @@ flowchart LR
 - **Include queries that run.** Use the alias that readers attach the share under.
 - **Reference what the Guide describes.** Catalog references point at tables and views; Flight and Dive references point at the resources in other packages.
 - **Cite sources in the repository.** The last section names the files a reviewer can check the Guide against.
-- **Start private.** `access: user` needs no special permission. Change it to `organization` when the content is reviewed and the deployment identity has the `admin` role.
+- **Start private.** A new Guide with `access: user` and no named grants starts private. Once reviewed, use `grants` for named readers or `access: organization` for everyone. Builders can share Guides they own.
 - **Review it like code.** A pull request deploys a preview Guide under a branch-scoped topic, and a new version is appended only when the content or references change.
 
 ## Enable the example

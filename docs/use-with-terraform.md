@@ -63,7 +63,9 @@ resource "github_actions_environment_secret" "motherduck_token" {
 - Older GitHub provider versions name the argument `plaintext_value`.
 - Repeat the pattern for a staging environment if you [add staging](setup-your-repository.md#add-staging-optional).
 
-Blueprints needs an admin identity only when it deploys custom roles or organization-wide Guides. If Terraform owns roles, keep the Blueprints service account non-admin. Otherwise grant the preset role explicitly:
+Builders can share Guides they own. Use `access` for the Guide's organization grant. If another tool manages its user and role grants, omit `grants` from the Guide. Otherwise, [declare the readers](blueprint-yml-reference.md#guides) in Blueprints. Authoritative mode removes any user and role grants left out of the manifest.
+
+Custom role administration and Dive endorsements require an admin identity. Grant that preset role explicitly when needed.
 
 ```hcl
 resource "motherduck_role_grant" "blueprints_admin" {

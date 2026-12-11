@@ -161,7 +161,7 @@ def run_doctor(
     if authoritative:
         lines.append(
             "warning: mode: authoritative revokes role members, included roles, share grants, Flight run "
-            "grants, or Dive read grants that are not "
+            "grants, or Dive and Guide read grants that are not "
             "declared in Blueprints, including grants managed elsewhere such as the MotherDuck Terraform "
             "provider's motherduck_role_grant or motherduck_share_grant. Use mode: additive unless Blueprints "
             "is the only owner: " + ", ".join(authoritative)
@@ -275,7 +275,7 @@ def run_doctor(
 
 
 def authoritative_resources(project: Project) -> list[str]:
-    """Roles and share, Flight, and Dive grants rendered with mode: authoritative for any target."""
+    """Roles and grants rendered with mode: authoritative for any target."""
     found: set[str] = set()
     for target in project.target_names():
         branch = "feature/doctor" if target == "preview" else None
@@ -283,18 +283,16 @@ def authoritative_resources(project: Project) -> list[str]:
             for key, role in blueprint.roles.items():
                 if role.get("mode") == "authoritative" and role.get("deploy", True):
                     found.add(f"{blueprint.name} roles.{key}")
-            for key, share in blueprint.shares.items():
-                grants = share.get("grants")
-                if isinstance(grants, dict) and grants.get("mode") == "authoritative":
-                    found.add(f"{blueprint.name} shares.{key}.grants")
-            for key, flight in blueprint.flights.items():
-                grants = flight.get("grants")
-                if isinstance(grants, dict) and grants.get("mode") == "authoritative":
-                    found.add(f"{blueprint.name} flights.{key}.grants")
-            for key, dive in blueprint.dives.items():
-                grants = dive.get("grants")
-                if isinstance(grants, dict) and grants.get("mode") == "authoritative":
-                    found.add(f"{blueprint.name} dives.{key}.grants")
+            for group, resources in (
+                ("shares", blueprint.shares), ("flights", blueprint.flights),
+                ("dives", blueprint.dives), ("guides", blueprint.guides),
+            ):
+                for key, resource in resources.items():
+                    grants = resource.get("grants")
+                    if group == "guides" and not resource.get("deploy"):
+                        continue
+                    if isinstance(grants, dict) and grants.get("mode") == "authoritative":
+                        found.add(f"{blueprint.name} {group}.{key}.grants")
     return sorted(found)
 
 

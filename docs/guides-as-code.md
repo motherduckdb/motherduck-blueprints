@@ -86,7 +86,7 @@ In a Blueprints repository, reuse an appropriate existing Guide package or creat
 make new-guide repository-overview
 ```
 
-Edit its `guide.md` as ordinary Markdown. Give it a title that distinguishes this repository or subject. For a short orientation Guide, set `topic: ""` so it appears in general query guidance. Put subject Guides under descriptive domain topics. Keep new Guides private (`access: user`) and `deploy: false`. Preserve existing IDs, ownership guards, access, references, and deployment settings. Add resource references to subject Guides when supported by the evidence, using the [manifest reference](blueprint-yml-reference.md#guides). A root orientation Guide can remain unreferenced. Avoid introducing dependency cycles.
+Edit its `guide.md` as ordinary Markdown. Give it a title that distinguishes this repository or subject. For a short orientation Guide, set `topic: ""` so it appears in general query guidance. Put subject Guides under descriptive domain topics. Keep new Guides private (`access: user` with no named grants) and `deploy: false`. Preserve existing IDs, ownership guards, access, grants, references, and deployment settings. Add resource references to subject Guides when supported by the evidence, using the [manifest reference](blueprint-yml-reference.md#guides). A root orientation Guide can remain unreferenced. Avoid introducing dependency cycles.
 
 Replace the scaffold prompts, including `resources.guides.<key>.description`, before finishing. Write a one-sentence description that tells another agent when to read the body, using the terms a user would ask about. Keep that description, the topic, and the root navigation map aligned with the body as it changes. No additional frontmatter format or Guide lockfile is needed.
 

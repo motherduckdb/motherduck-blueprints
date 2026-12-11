@@ -472,7 +472,7 @@ def test_guide_deploy_narrows_access_first_and_widens_it_last(
     ("organization", "organization", False),
     ("user", "user", False),
 ])
-def test_guide_plan_notes_when_deploy_makes_a_shared_guide_private(
+def test_guide_plan_distinguishes_organization_access_from_named_grants(
     monkeypatch: pytest.MonkeyPatch, live: str, desired: str, noted: bool,
 ) -> None:
     deployer = Deployer(Project(FIXTURES / "complex"))
@@ -482,7 +482,7 @@ def test_guide_plan_notes_when_deploy_makes_a_shared_guide_private(
     )
 
     def query_rows(statement: str) -> list[tuple[object, ...]]:
-        if "SELECT access FROM MD_GET_GUIDE" in statement:
+        if "SELECT access, owner_name FROM MD_GET_GUIDE" in statement:
             assert guide_id in statement
             return [(live,)]
         return [(guide_id, "deployer")]
@@ -495,7 +495,7 @@ def test_guide_plan_notes_when_deploy_makes_a_shared_guide_private(
     ):
         record = deployer._guide_plan_record(blueprint, "revenue", guide)
         assert record.action == "update"
-        assert ("deploy makes it private" in record.notes) is noted
+        assert ("deploy removes organization access" in record.notes) is noted
 
 
 def test_guide_deploy_does_not_append_unchanged_reference_version(

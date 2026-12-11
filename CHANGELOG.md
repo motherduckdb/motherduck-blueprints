@@ -6,6 +6,9 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+- Blueprints 0.12.0 pins MotherDuck CLI `v2.0.1-2026-12-238`. Run `make install-deploy` after upgrading. Builders can now share the Guides they own. Custom role administration and Dive endorsements still require admin.
+- Guides support optional `grants.roles` and `grants.users` for named readers. Plan lists changes, deploy revokes before updating content and grants afterwards, and verification checks the result. Omitting `grants` preserves named readers. The existing `access` field controls only the organization grant. See [Guide sharing](docs/blueprint-yml-reference.md#guides).
+
 ## v0.11.4 - 2026-12-10
 
 Patch release that makes a deployed Dive mount the shares its target declares. It includes the v0.11.3 changes. Existing repositories pin exact versions and require `make upgrade VERSION=0.11.4`, followed by `make install-deploy`. Merging the upgrade redeploys every package, so existing Dives pick up the fix. Workflows that reference the floating `@v0` tag receive the release automatically. Refer to the [breaking changes](docs/breaking-changes.md#v0114) and the [v0.11.4 release notes](https://github.com/motherduckdb/motherduck-blueprints/releases/tag/v0.11.4).

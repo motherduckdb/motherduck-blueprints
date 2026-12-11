@@ -102,7 +102,7 @@ class MockConnection:
 
     def _load(self) -> dict[str, Any]:
         state: dict[str, Any] = json.loads(self.state_path.read_text()) if self.state_path.exists() else {}
-        for key in ("flights", "dives", "guides", "roles", "share_grantees", "share_patterns", "runs", "flight_grantees", "dive_grantees"):
+        for key in ("flights", "dives", "guides", "roles", "share_grantees", "share_patterns", "runs", "flight_grantees", "dive_grantees", "guide_grantees"):
             state.setdefault(key, {})
         state.setdefault("databases", [])
         state.setdefault("sequence", 0)
@@ -189,22 +189,27 @@ class MockConnection:
             if verb == "REVOKE" and row in rows:
                 rows.remove(row)
             return MockResult([])
-        listed = re.search(r"md_list_(flight|dive)_grantees\(", query)
+        listed = re.search(r"md_list_(flight|dive|guide)_grantees\(", query)
         if listed:
             kind = listed.group(1)
             object_id = _string(query, rf"md_list_{kind}_grantees\(")
             if object_id not in state[f"{kind}s"]:
                 raise Error(f"Catalog Error: Could not find {kind.title()} with id '{object_id}'")
             privilege = "run" if kind == "flight" else "read"
-            return MockResult([(*row, privilege) for row in state[f"{kind}_grantees"].get(object_id, [])])
+            grants = [(*row, privilege) for row in state[f"{kind}_grantees"].get(object_id, [])]
+            if kind == "guide" and state["guides"][object_id].get("access") == "organization":
+                grants.append(("fake org", "organization", "read"))
+            return MockResult(grants)
         object_grant = re.fullmatch(
-            r"(GRANT|REVOKE) (RUN ON FLIGHT|READ ON DIVE) '([0-9a-f-]+)' (?:TO|FROM) (.+);", stripped,
+            r"(GRANT|REVOKE) (RUN ON FLIGHT|READ ON DIVE|READ ON GUIDE) '([0-9a-f-]+)' (?:TO|FROM) (.+);", stripped,
         )
         if object_grant:
             verb, target, object_id, grantee_list = object_grant.groups()
             kind = target.rsplit(" ", 1)[1].lower()
             if object_id not in state[f"{kind}s"]:
                 raise Error(f"Catalog Error: Could not find {kind.title()}")
+            if state.get("ignore_object_grants"):
+                return MockResult([])
             rows = state[f"{kind}_grantees"].setdefault(object_id, [])
             for grantee in re.findall(r'ORGANIZATION|(?:ROLE|USER) "(?:[^"]|"")*"', grantee_list):
                 grantee_type, _, name = grantee.partition(" ")

@@ -289,7 +289,7 @@ def report_error(error: Exception) -> None:
     elif any(text in lower for text in ("permission denied", "access denied", "insufficient privilege", "not authorized")):
         message += (
             "\nNext: check the service account's permissions on the required databases. "
-            "For custom roles or organization-wide Guides, use an admin deployment identity."
+            "Custom roles need admin. Builders can share Guides they own."
         )
     elif any(text in lower for text in ("invalid token", "expired token", "authentication failed", "unauthorized")):
         message += (

@@ -264,7 +264,7 @@ See the [Dive fields]({reference}#dives)."""
 ## Next steps
 
 1. Write `guide.md`. `make guides` prints context for an agent; see [Guides as code](../../docs/guides-as-code.md).
-2. Replace the `description` in `blueprint.yml`, then set `deploy: true`.
+2. Replace the `description` in `blueprint.yml` and review who should read the Guide. Use `grants` for named readers and `access` for the whole organization. Set `deploy: true` when ready.
 3. Run `make validate`, then open a pull request.
 
 See the [Guide fields]({reference}#guides)."""

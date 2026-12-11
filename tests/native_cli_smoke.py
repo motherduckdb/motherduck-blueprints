@@ -20,6 +20,8 @@ def test_native_cli_contract_and_local_scaffolds(tmp_path: Path) -> None:
         return subprocess.check_output([cli, *args], env=env, text=True)
 
     assert run('--version').strip() == SUPPORTED_VERSION
+    guide_help = run('guide', '--help')
+    assert 'md_list_guide_grantees' in guide_help and 'GRANT READ ON GUIDE' in guide_help
     query_help = run('query', '--help')
     assert '--file' in query_help and '--output' in query_help
     for kind,option,source in (
