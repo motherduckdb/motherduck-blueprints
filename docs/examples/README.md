@@ -1,6 +1,10 @@
 # Examples
 
-Each example is a working package built on public data, so it deploys without credentials for any outside system. The Wikipedia starter is active in a new repository. The others live under `examples/`, which Blueprints does not discover, until you copy one into a package root.
+Each example is a working package built on public data. None needs a credential for an outside system. The Wikipedia starter is active in a new repository. The other packages live under `examples/`, which Blueprints does not discover until you copy a package into its typed root.
+
+## Before you start
+
+Run the commands in your project with Git, Make and Python 3.10+. Make installs the pinned CLI on first use. To build Dives, install Node.js 22.12+ and npm. `make validate`, `make render-preview`, and `make preview-smoke` are local checks. A preview or production deployment can incur MotherDuck usage charges. Preview shares are private, and preview Dives grant nobody by default.
 
 ## Choose by what you are building
 
@@ -27,30 +31,84 @@ flowchart LR
   guide -. describes .-> dash
 ```
 
-In a pull request, every package in this graph deploys as a branch-scoped preview that reads the preview copy of its upstream, so a change to the ingest is tested together with everything that depends on it.
+If you enable all three extensions, a change to the ingest selects the whole graph. A PR changing only weekly trends previews that project and its ingest dependency. The dashboard, monitor and Guide stay out. On a stable target, a trends-only change uses the existing ingest output.
 
 ## Enable an example
 
-Copy the directory into the package root that matches it, then validate:
+Run one block. It creates any missing parent directory and checks your existing copy if the destination is already present. A copy under a package root becomes eligible for deployment as soon as you commit it to a PR.
+
+Weekly reporting needs the active Wikipedia ingest package:
 
 ```bash
-cp -R examples/pageviews-weekly-trends projects/pageviews-weekly-trends
-cp -R examples/data-freshness-monitor flights/data-freshness-monitor
-cp -R examples/pageviews-guide guides/pageviews-guide
-cp -R examples/ncs-field-recovery projects/ncs-field-recovery
-make validate
+(
+  set -e
+  if [ -e projects/pageviews-weekly-trends ] || [ -L projects/pageviews-weekly-trends ]; then
+    echo "projects/pageviews-weekly-trends already exists. Using that copy."
+  else
+    mkdir -p projects
+    cp -R examples/pageviews-weekly-trends projects/pageviews-weekly-trends
+  fi
+  make validate
+  make render-preview pageviews-weekly-trends
+  make preview-smoke pageviews-weekly-trends
+)
 ```
 
-Create a root that does not exist yet with `mkdir -p`. Each example's README lists the packages it depends on and what to change to use your own data.
+The freshness monitor also needs the active Wikipedia ingest package:
 
-## Practices the examples share
+```bash
+(
+  set -e
+  if [ -e flights/data-freshness-monitor ] || [ -L flights/data-freshness-monitor ]; then
+    echo "flights/data-freshness-monitor already exists. Using that copy."
+  else
+    mkdir -p flights
+    cp -R examples/data-freshness-monitor flights/data-freshness-monitor
+  fi
+  make validate
+  make render-preview data-freshness-monitor
+)
+```
 
-- **One database per pipeline, published as a share.** A share covers a whole database, so a Flight writes to a database named for its data and dashboards read the share.
-- **Declared dependencies.** A package that reads another declares an `input`. Names come from `${inputs.<key>.database}`, never from a literal, so previews stay isolated from production.
-- **Reruns are safe.** Loads replace the rows they cover and transformations rebuild their tables, so running a Flight twice gives the same result.
-- **Config holds no secrets.** Credentials are Flight secrets, listed by name under `secrets`. Config is validated in the Flight because whoever starts a run can override it.
-- **Flights attach only what they use.** They connect with `attach_mode=single` and attach other databases explicitly, which shortens startup.
-- **The work stays in SQL.** Flights send statements to MotherDuck and stage files under `/tmp`, without row-by-row inserts.
-- **Previews are private and temporary.** Preview shares are `RESTRICTED` and `HIDDEN`, preview Dives grant nobody, schedules are off, and cleanup drops the preview database.
-- **Production Dives are shared on purpose.** MotherDuck makes a new Dive readable only by its owner, so each production Dive declares `grants: {organization: true}`, matching its `ORGANIZATION` share.
-- **Pinned dependencies.** Every `requirements.txt` pins `duckdb` to the version Blueprints deploys with.
+The Guide needs both active Wikipedia starter packages:
+
+```bash
+(
+  set -e
+  if [ -e guides/pageviews-guide ] || [ -L guides/pageviews-guide ]; then
+    echo "guides/pageviews-guide already exists. Using that copy."
+  else
+    mkdir -p guides
+    cp -R examples/pageviews-guide guides/pageviews-guide
+  fi
+  make validate
+  make render-preview pageviews-guide
+)
+```
+
+The NCS project is standalone:
+
+```bash
+(
+  set -e
+  if [ -e projects/ncs-field-recovery ] || [ -L projects/ncs-field-recovery ]; then
+    echo "projects/ncs-field-recovery already exists. Using that copy."
+  else
+    mkdir -p projects
+    cp -R examples/ncs-field-recovery projects/ncs-field-recovery
+  fi
+  make validate
+  make render-preview ncs-field-recovery
+  make preview-smoke ncs-field-recovery
+)
+```
+
+Each example README lists its inputs, permissions, side effects, and changes needed for your own data. Review the diff, including schedule, audience and `runOnDeploy`, before opening a PR.
+
+## Check the result
+
+- `make list` shows the copied package and its direct dependencies. In an upgraded repository, use `.venv/bin/md-blueprints list` if the Makefile lacks the shortcut.
+- `make render-preview` shows a branch-specific name and no active preview schedule. A Flight with `runOnDeploy: true` still runs during deployment.
+- A successful `make preview-smoke` compiles the dashboard without checking live data. [Give reviewers access to both the Dive and share](../setup-your-repository.md#let-a-reviewer-open-the-preview) if needed.
+
+The example Dives grant organization access in production. Review the audience before replacing public data with your own. Keep secret values out of Flight configuration. For webhook alerts, use the [monitor's Flight secret](../../examples/data-freshness-monitor/README.md#send-alerts).

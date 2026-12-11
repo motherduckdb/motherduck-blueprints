@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from importlib import resources
+from shlex import quote
 from pathlib import Path
 from typing import Protocol
 
@@ -181,11 +182,12 @@ def run_init(target: Path, *, force: bool = False) -> None:
             "Compare them with a fresh `md-blueprints init` in an empty directory and merge what you need."
         )
     if not existing_repository:
-        location = "" if target == Path.cwd().resolve() else f"cd {target}\n  "
+        location = "" if target == Path.cwd().resolve() else f"cd {quote(str(target))}\n  "
         print(
-            f"Next steps:\n  {location}make validate\n"
-            "  make setup && make preview-smoke wikipedia-pageviews  (needs Node.js 22+)\n"
-            "  Read README.md to connect GitHub Environments before the first deployment."
+            f"Next steps:\n  {location}make list\n  make validate\n"
+            "These commands need no MotherDuck token. To build the starter Dive with Node.js 22.12+ and npm:\n"
+            "  make preview-smoke wikipedia-pageviews\n"
+            "Read README.md before connecting GitHub Actions. A pull request can run a real Flight."
         )
 
 

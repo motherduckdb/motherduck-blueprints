@@ -1,6 +1,10 @@
 # Data Freshness Monitor
 
-A scheduled Flight that checks, every hour, that the tables you depend on are fresh and non-empty. It records every result in a table and fails the run when a check fails, so a stale pipeline is visible in MotherDuck before a dashboard viewer notices it.
+A scheduled Flight that checks every hour that the tables you depend on are fresh and non-empty. It records each result in a table and can fail the run when a check fails. The default configuration checks the starter `pageviews_daily` table.
+
+## Before you copy it
+
+The package reads the `pageviews` output from `wikipedia-pageviews-ingest`. Keep that starter package active, or change the `inputs` entry and the first check before validation. The Flight needs read access to every checked table. It needs no external API credential.
 
 ```mermaid
 flowchart LR
@@ -40,6 +44,8 @@ checks: >-
 
 A table that cannot be queried is recorded as a failed check and does not stop the other checks.
 
+Use a fully qualified identifier in `table`. The identifier is checked before it is used in SQL. `timestamp_column` must be a column in that table, and `max_age_hours` measures age from the newest non-null value.
+
 ## Send alerts
 
 A failed run is visible in the Flight's run history without any setup. To also post a message, create a Flight secret named `alert_webhook` with the key `URL` in **MotherDuck → Settings → Secrets**, then list it in the manifest:
@@ -62,10 +68,20 @@ The Flight reads it as `alert_webhook_URL` and posts `{"text": "..."}`, the form
 
 The default check reads the `wikipedia-pageviews-ingest` starter.
 
+Run these commands from the repository root. The guard keeps an existing package safe.
+
 ```bash
-mkdir -p flights
-cp -R examples/data-freshness-monitor flights/data-freshness-monitor
-make validate
+(
+  set -e
+  if [ -e flights/data-freshness-monitor ] || [ -L flights/data-freshness-monitor ]; then
+    echo "flights/data-freshness-monitor already exists. Using that copy."
+  else
+    mkdir -p flights
+    cp -R examples/data-freshness-monitor flights/data-freshness-monitor
+  fi
+  make validate
+  make render-preview data-freshness-monitor
+)
 ```
 
-Open a pull request to deploy a preview. The preview checks the preview copy of the source, runs once, and has no schedule.
+Open a pull request to deploy a preview. The preview checks the preview copy of the source, runs once, and has no schedule. A scheduled production run can incur MotherDuck usage charges.

@@ -1,123 +1,61 @@
 # Your MotherDuck project
 
-This repository uses MotherDuck Blueprints to deploy your data pipelines and dashboards.
+This project turns public Wikipedia pageviews into a daily dashboard. Edit a pipeline or dashboard in Git, review the result on a branch, and merge to deploy it. If you are on the template page, [create your own repository](https://github.com/motherduckdb/blueprints-template/generate) first.
 
-**Open a pull request → try a preview → merge to deploy production.**
+**Already running Flights, Dives or Guides?** Start with [importing existing resources](docs/adopt-existing-resources.md) before you enable deployments. The Wikipedia packages below are active by default.
 
-If you are viewing the original template, [create your own repository first](https://github.com/motherduckdb/blueprints-template/generate).
+## Find the files to edit
 
-## How it works
+| To change | Open |
+| --- | --- |
+| Which articles to load, how many days to fetch or when to refresh | [Flight settings](flights/wikipedia-pageviews-ingest/blueprint.yml) |
+| The Python loader and tables it publishes | [Flight source](flights/wikipedia-pageviews-ingest/src/flight.py) |
+| Which share the dashboard reads and who can open it | [Dive settings](dives/wikipedia-pageviews/blueprint.yml) |
+| The dashboard queries and charts | [Dive source](dives/wikipedia-pageviews/src/dive.tsx) |
+| Which packages run and which GitHub Environments they use | [Project settings](motherduck.yml) |
 
-```mermaid
-flowchart LR
-  subgraph repo["Your GitHub repository"]
-    pkg["Packages<br/>blueprint.yml + source"]
-  end
-  subgraph actions["GitHub Actions"]
-    pr["Pull request<br/>validate, plan, deploy preview"]
-    merge["Merge to main<br/>plan, deploy, verify"]
-    close["Pull request closed<br/>clean up preview"]
-  end
-  subgraph md["MotherDuck"]
-    preview["Preview resources<br/>named after the branch"]
-    prod["Production<br/>Flights, shares, Dives, Guides"]
-  end
-  pkg --> pr --> preview
-  pkg --> merge --> prod
-  close -->|removes| preview
-```
+The Flight publishes a share. The Dive reads that share through the `pageviews` input. Changing the Flight selects both packages. A production change to the Dive alone uses the existing share. [See how the packages connect](docs/examples/wikipedia-pageviews.md).
 
-A package is a directory with a `blueprint.yml` and the source it deploys: a Flight (scheduled Python), the share it publishes, a Dive (dashboard), a Guide (context for agents), or a role. A pull request deploys a private copy of the changed packages and everything they need, so reviewers open a working dashboard on real data. Merging deploys the same code to production.
+## Check your copy locally
 
-## Already using MotherDuck?
-
-In your repository created from the template, with Python 3.10+ and Git installed, export your existing Flights, Dives, and Guides into code before enabling deployment:
+With Git, Make and Python 3.10+ installed, run these commands from the repository root. Make installs the pinned CLI in `.venv/` on first use. You can skip local setup for a GitHub-only walkthrough.
 
 ```bash
-make install-deploy
-motherduck login
-motherduck status
-make export
+make list
 make validate
+make render-preview wikipedia-pageviews
 ```
 
-`make install-deploy` installs the supported MotherDuck CLI. Open a new terminal if `motherduck` is not yet on your PATH. Use the account that owns the resources, or provide its `MOTHERDUCK_TOKEN` through your secret manager instead of logging in. Only a Flight's creator can update it, so check [ownership](docs/adopt-existing-resources.md#1-use-the-current-tooling-and-intended-identity) before letting CI deploy exported Flights.
+A fresh copy lists two packages. Validation checks every manifest. The rendered JSON shows both packages and the branch-specific name `wikipedia_pageviews_preview_feature_local`. These commands need no MotherDuck credentials.
 
-`make export` writes all visible resources of these three types as disabled, UUID-bound packages. It preserves source and settings and makes no remote changes. Review the files and remove any unwanted starter packages before opening a deployment PR. Follow [adopt existing resources](docs/adopt-existing-resources.md) to check ownership, schedules, and dependencies before enabling them.
-
-Agents: read [the operating guide](AGENTS.md) for the workflow, constraints, and adoption limits.
-
-## Deploy the example
-
-You need:
-
-- A [MotherDuck service account](https://motherduck.com/docs/key-tasks/service-accounts-guide/create-and-configure-service-accounts/) with a read/write token.
-- Admin access to your GitHub repository. Private repositories need GitHub Pro, Team, or Enterprise for Environments.
-
-No local installation is required.
-
-1. In GitHub, open **Settings → Environments**, create `motherduck-production`, and add your token as an environment secret named `MOTHERDUCK_TOKEN`.
-2. Open [`flights/wikipedia-pageviews-ingest/blueprint.yml`](flights/wikipedia-pageviews-ingest/blueprint.yml), change its `description`, and commit the change to a **new branch**. Open a pull request.
-3. Wait for **Deploy Blueprints** to finish. Its PR comment links to your preview dashboard, backed by public Wikipedia pageview data.
-4. Merge the PR to deploy production. Closing the PR removes its preview resources.
-
-The Wikipedia Flight then refreshes daily in production. To remove the starter later, see [remove the example](docs/setup-your-repository.md#remove-the-example).
-
-If the environment requires approval, approve the deployment in GitHub Actions. Fork pull requests validate but do not deploy.
-
-The default setup uses the same service account for previews and production. For separate credentials and release-based production deployment, [add staging](docs/setup-your-repository.md#add-staging-optional).
-
-## Make it yours
-
-You normally edit only `motherduck.yml`, package manifests, and their source files. Deployment, cleanup, and upgrade checks run through versioned workflows maintained by Blueprints. Use `make upgrade` to update the tooling together. Optional roots such as `guides/`, `roles/`, and `projects/` appear when you create those packages; you do not need every resource type.
-
-Each `blueprint.yml` describes what to deploy; the source files beside it contain your code. Start by editing the Wikipedia example:
-
-- [Flight](flights/wikipedia-pageviews-ingest/): Python that loads data and publishes a share.
-- [Dive](dives/wikipedia-pageviews/): the dashboard that reads that share.
-
-Wikipedia is the only active starter. The [examples](docs/examples/README.md) cover the most common next steps and stay outside deployment discovery until you copy one into a package root:
-
-- [Pageviews weekly trends](examples/pageviews-weekly-trends/README.md): build reporting tables with SQL and put a dashboard on them.
-- [Data freshness monitor](examples/data-freshness-monitor/README.md): check hourly that tables are fresh, and fail or alert when they are not.
-- [Pageviews Guide](examples/pageviews-guide/README.md): give agents and analysts the context to query a dataset correctly.
-- [NCS field recovery](docs/examples/ncs-field-recovery.md): one project that ships a pipeline, share, and dashboard together.
-
-For local checks, install Python 3.10+ and Git, then run:
+To build the dashboard without connecting to MotherDuck, install Node.js 22.12+ and npm, then run
 
 ```bash
-make validate
-```
-
-To build the example dashboard locally, also install Node.js 22+:
-
-```bash
-make setup
 make preview-smoke wikipedia-pageviews
 ```
 
-These checks do not need a MotherDuck token. A preview build checks the dashboard; it does not open a live preview.
+A successful build writes `.dive-preview/dist/index.html`. [Live local preview](docs/setup-your-repository.md#work-locally-optional) needs access to a real share.
 
-Create your own data pipeline and dashboard with:
+## Deploy the example
+
+1. [Check prerequisites](docs/setup-your-repository.md#before-you-start). In GitHub, create **Settings → Environments → motherduck-production** and add a service account's read/write token as the environment secret `MOTHERDUCK_TOKEN`. Keep it out of Git.
+2. On a new branch, edit the top-level `description` in [the Flight manifest](flights/wikipedia-pageviews-ingest/blueprint.yml). Open a pull request against `main`. The workflow runs a real Flight in MotherDuck and can incur usage charges.
+3. Check the **Deploy Blueprints** summary and PR comment. Expect four verified resources across two packages. The preview links require access. [Give a reviewer access to the Dive and share](docs/setup-your-repository.md#let-a-reviewer-open-the-preview) if needed.
+4. **To try only the preview**, close the PR without merging. **To go live**, merge it. The default setup publishes the share and dashboard to your organization and schedules a daily refresh. Closing the PR triggers preview cleanup in either case.
+
+The default preview uses production credentials. Review code before letting it run. [Configure staging](docs/setup-your-repository.md#add-staging-optional) for separate credentials and release-based promotion. Removing a package from Git leaves live resources and schedules in place. [Retire the starter safely](docs/setup-your-repository.md#remove-the-example).
+
+## Make it yours
+
+To start a separate pipeline and dashboard that ship together, run
 
 ```bash
 make new-project revenue
 make validate
 ```
 
-The command prints the files it wrote and the next steps. Edit the generated files in `projects/revenue/`, then open a pull request. `make help` lists every command by task.
+Edit `projects/revenue/` before opening a PR. The scaffold runs sample code on deploy and shares its production dashboard with the organization. Choose a different name if `revenue` is taken. For other patterns, [choose one optional example](docs/examples/README.md) or run `make help`.
 
-Ask your Claude, ChatGPT, or Codex agent: **"Initialize or update this repository's MotherDuck Guides. Follow `docs/guides-as-code.md`."** The agent reads the source and writes Markdown that explains the data and workflows. `make guides` gathers context, and `make guides DBT="/path/to/dbt-project"` adds dbt YAML documentation and relationship hints. See [the agent workflow](docs/guides-as-code.md).
+**Using an agent?** Ask it to read [AGENTS.md](AGENTS.md), inspect `.venv/bin/md-blueprints list --json`, and explain the proposed changes to schedules, data and access before editing. [Write a Guide](docs/guides-as-code.md) to give it more context about your data.
 
-Run **Actions → Prepare Guide context** to collect context in CI, with an optional dbt path. Download the `guide-context` artifact or pass it to your existing agent runner. See [Guide CI integration](docs/github-action.md#prepare-guides-in-ci).
-
-## More help
-
-- [Documentation index](docs/README.md): find the page for a task or an error
-- [Examples](docs/examples/README.md): working packages for ingestion, transformation, monitoring, and Guides
-- [Setup and troubleshooting](docs/setup-your-repository.md)
-- [Blueprint fields and options](docs/blueprint-yml-reference.md)
-- [GitHub Action inputs](docs/github-action.md)
-- [Adapt names, environments, and branches](docs/repository-reference.md#adapt-the-defaults-to-your-organization)
-- [Use with the MotherDuck Terraform provider](docs/use-with-terraform.md)
-- [Guides as code](docs/guides-as-code.md) · [Repository reference](docs/repository-reference.md) · [Upgrades](docs/tooling-and-schema-versioning.md) · [Breaking changes](docs/breaking-changes.md)
+[Find a task](docs/README.md) · [Manifest reference](docs/blueprint-yml-reference.md) · [Troubleshooting](docs/setup-your-repository.md#if-something-does-not-work) · [Upgrade safely](docs/tooling-and-schema-versioning.md)

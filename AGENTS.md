@@ -38,6 +38,10 @@ Customer CI uses the reusable `prepare_guide_context` workflow or the action's `
 
 When changing layout, commands, target behavior, or resource semantics, update the relevant public docs in the same PR. Check at least `README.md`, `docs/`, package READMEs, `.github/pull_request_template.md`, and this guide for drift.
 
+## Package discovery and onboarding
+
+Keep the tooling README and the generated customer README focused on their respective users. `md-blueprints list --json` exposes local manifest paths, declared resource keys and direct dependencies, including disabled resources. Keep values, credentials and live account discovery out of this output. Test the customer README from a fresh `init` with `make journey-smoke`. The two Makefiles preserve `list` as a positional package name. Smoke builds exclude Vite environment values. Only the local dev server needs a personal token.
+
 ## MotherDuck CLI
 
 MotherDuck accepts DuckDB 1.4 and newer clients except 2.0.0. The `deploy` and `dev` extras allow 1.4 to 2.0.1 without 2.0.0. `FLIGHT_DUCKDB_VERSION` in `diagnostics.py` is the duckdb pin of `constraints/action.txt`, the starter Flight, and the scaffolds (2.0.1); a test keeps them equal, and `validate` warns about Flights that pin 2.0.0. Stock DuckDB 2.0.1 with the MotherDuck extension can fail to plan some correlated subqueries ("Failed to bind column reference"); Blueprints' own SQL uses only uncorrelated scalar subqueries, so keep it that way, and `report_error` adds a hint when a Flight hits it.

@@ -115,9 +115,13 @@ def test_upgrade_previews_then_updates_only_tooling_pins(tmp_path: Path, capsys:
     before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     run_upgrade(tmp_path, to_version="1.2.3")
     assert {path: path.read_bytes() for path in before} == before
-    assert "+CLI_VERSION := 1.2.3" in capsys.readouterr().out
+    preview = capsys.readouterr().out
+    assert "+CLI_VERSION := 1.2.3" in preview
+    assert "selects every package" in preview
     run_upgrade(tmp_path, to_version="1.2.3", write=True)
-    assert "make sync-preview" in capsys.readouterr().out
+    guidance = capsys.readouterr().out
+    assert "make sync-preview" in guidance
+    assert "README, docs, editor schemas and examples stay as they were" in guidance
     assert workflow.read_text() == (
         "steps:\n  - uses: 'motherduckdb/motherduck-blueprints@v1.2.3' # pinned\n"
         "    with:\n      blueprints: revenue\n  - uses: actions/checkout@v7\n"

@@ -1,6 +1,10 @@
 # Wikipedia Pageviews Example
 
-This is the starter that a new repository deploys. A Flight loads public Wikimedia data every day and publishes it as a share; a Dive in a separate package reads that share.
+This is the starter that a new repository deploys. A Flight loads public Wikimedia data every day and publishes it as a share. A Dive in a separate package reads that share.
+
+## Before you start
+
+The starter already contains both packages. It needs Git, Make, Python 3.10 or newer, and Node.js 22.12 or newer for the local Dive build. The Flight calls the public Wikimedia API and needs no external credential. A live deployment creates MotherDuck resources and can incur usage charges.
 
 ```mermaid
 flowchart LR
@@ -70,7 +74,7 @@ The public data comes from Wikimedia's Pageviews API. The defaults load `DuckDB`
 
 ## Deployment Behavior
 
-Both packages are discovered recursively by `motherduck.yml`. On preview, selecting either package expands to the complete connected graph: the branch-scoped Flight runs, its share becomes available, and the Dive deploys against that preview output as `draft`.
+Both packages are discovered recursively by `motherduck.yml`. On preview, selecting either package expands to both packages in this two-node graph. The branch-scoped Flight runs, its share becomes available, and the Dive deploys against that preview output as `draft`. In a stable target, selecting the producer also redeploys the downstream Dive. Selecting only the Dive uses the existing producer output.
 
 For branch `feature/mock-test`, the share and database render as:
 
@@ -78,9 +82,11 @@ For branch `feature/mock-test`, the share and database render as:
 wikipedia_pageviews_preview_feature_mock_test
 ```
 
-In a stable target, a producer change also redeploys the Dive and reconciles its declared `ready` status. A Dive-only change uses the existing output and does not rerun the Flight. If staging is configured, the staging share renders as `wikipedia_pageviews_staging` while its database remains `wikipedia_pageviews`; a published release deploys the unsuffixed production share.
+If staging is configured, the staging share renders as `wikipedia_pageviews_staging` while its database remains `wikipedia_pageviews`. A published release deploys the unsuffixed production share.
 
 Cleanup reverses dependencies: it removes the Dive before the Flight, share, and preview database.
+
+Production makes the share and Dive available to the organization. Preview shares are restricted and hidden, and the preview Dive grants nobody. [Give reviewers access to the Dive and the share](../setup-your-repository.md#let-a-reviewer-open-the-preview) before sending a link.
 
 ## Build on it
 
@@ -98,4 +104,4 @@ make render-preview wikipedia-pageviews
 make preview-smoke wikipedia-pageviews
 ```
 
-`make preview-smoke` builds the Dive through the local Vite harness without contacting MotherDuck.
+Expected local results are a successful validation, a preview render with `wikipedia_pageviews_preview_feature_local`, and a successful Vite build. These commands do not contact MotherDuck. `make preview` is different because it starts a live local preview and needs `VITE_MOTHERDUCK_TOKEN` in `.dive-preview/.env`.

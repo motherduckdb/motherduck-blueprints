@@ -73,7 +73,7 @@ jobs:
           target: prod
 ```
 
-Run it from **Actions → Deploy Blueprints → Run workflow**. It deploys all enabled packages and checks the deployment plan before applying changes. To deploy a subset, add `blueprints: revenue`.
+Run it from **Actions → Deploy Blueprints → Run workflow**. It deploys all enabled packages and checks the deployment plan before applying changes. To deploy a subset, add `blueprints: revenue` under `with`. For a manifest in a subdirectory, add `root: analytics` with that directory name. The job’s `environment` selects the GitHub secrets and approval rules. The action’s `target` selects the configuration in `motherduck.yml`.
 
 This minimal workflow runs only when you request it. For automatic PR previews, comments, and cleanup, use the template's existing workflows.
 
@@ -81,7 +81,7 @@ This minimal workflow runs only when you request it. For automatic PR previews, 
 
 | Input | Default | Purpose |
 | --- | --- | --- |
-| `command` | `validate` | CLI command: `validate`, `plan`, `deploy`, `verify`, `cleanup`, `import`, `guides`, `doctor`, or `upgrade`. |
+| `command` | `validate` | CLI command: `list`, `validate`, `plan`, `deploy`, `verify`, `cleanup`, `import`, `guides`, `doctor`, or `upgrade`. |
 | `target` | Command default | `prod` for deploy/plan; `preview` for cleanup; validation checks every target. |
 | `branch` | Empty | Required for preview deployment and cleanup. Pass the branch name directly; no extra quotes are needed. |
 | `blueprints` | All packages | Comma-separated package names, such as `orders,revenue`. Dependencies expand according to the target. |

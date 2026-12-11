@@ -1,73 +1,132 @@
 # Set up your first deployment
 
-Start with the [template repository](https://github.com/motherduckdb/blueprints-template/generate). Choose a private repository. It includes the workflows and public-data examples, so you can try deployment without installing anything locally.
+Follow the Wikipedia example from a pull request to a scheduled dashboard. You can do the whole walkthrough in GitHub. To explore locally without a token, [start with the local checks](#work-locally-optional).
 
-If you already have resources in MotherDuck, follow [adopt existing resources](adopt-existing-resources.md) first. The walkthrough below deploys a new example. It is not an import procedure. If you manage MotherDuck with Terraform, also read [use with Terraform](use-with-terraform.md).
+Already have a project? [Add Blueprints to a Git repository](#add-blueprints-to-an-existing-repository) or [import resources already running in MotherDuck](adopt-existing-resources.md) before enabling the example.
 
 ## Before you start
 
-- **A GitHub plan with Environments for your repository.** Private repositories need GitHub Pro, Team, or Enterprise. [GitHub Free offers Environments only for public repositories](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
-- **Admin access to the GitHub repository**, to create Environments and secrets.
-- **A MotherDuck service account and a read/write token.** In MotherDuck, open **Settings → Service Accounts**, create an account, and create a read/write token for it. See [create and configure service accounts](https://motherduck.com/docs/key-tasks/service-accounts-guide/create-and-configure-service-accounts/). A shared service account keeps deployments working when people leave the team.
+- [Create a private repository from the template](https://github.com/motherduckdb/blueprints-template/generate). You need admin access to configure [GitHub Environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments). For a private repository, check that your plan includes Environments.
+- Create a [MotherDuck service account](https://motherduck.com/docs/key-tasks/service-accounts-guide/create-and-configure-service-accounts/) with a read/write token. It needs to create a database, share, Flight and Dive and manage their grants. Use an account where the [starter names](examples/wikipedia-pageviews.md) are free. Existing objects can match by name.
+- Confirm that you can run public Wikimedia requests and use MotherDuck compute and storage. The preview runs real Python and SQL. The default setup gives same-repository preview jobs the **same service account as production**. Restrict changes to trusted contributors or [set up staging](#add-staging-optional) first.
 
 ## 1. Connect MotherDuck
 
-In your new GitHub repository, open **Settings → Environments**, create `motherduck-production`, and add the service-account token as an environment secret named `MOTHERDUCK_TOKEN`. Do not add it as a repository secret. Environment secrets are only released to jobs that pass that environment's rules.
+In your new repository, open **Settings → Environments → New environment**. Name it `motherduck-production`. Under **Environment secrets**, add `MOTHERDUCK_TOKEN` with the service account's read/write token. Never put the value in Git, a workflow file, a PR comment or an agent prompt.
 
-The default setup uses this account for both previews and production. Never commit the token. To use another environment name, change `environment` for each target in `motherduck.yml`. See [adapt the defaults](repository-reference.md#adapt-the-defaults-to-your-organization).
+Both targets in [motherduck.yml](../motherduck.yml) refer to that environment. If you rename it, [update the targets together](repository-reference.md#adapt-the-defaults-to-your-organization).
 
 ## 2. Open your first preview
 
-In GitHub, edit the `description` in `flights/wikipedia-pageviews-ingest/blueprint.yml`. Choose **Create a new branch for this commit** and open a pull request. Start with the Flight package so the first production deployment creates the data before the dashboard.
+1. Edit [the Flight manifest](../flights/wikipedia-pageviews-ingest/blueprint.yml). Change only its top-level `description` to `Load daily Wikipedia views for our dashboard.`
+2. Commit to a new branch named `try-pageviews` and open a PR against `main`. Start with the Flight so the first production deployment creates the data before the dashboard.
+3. In **Actions → Deploy Blueprints**, open the run summary. Check the preview plan and any approval request. The workflow loads data once and leaves the preview schedule off.
+4. In the PR comment, expand **Verified 4 resources across 2 blueprints**. Look for the Flight, its share, the dashboard's input and the Dive. With the default names, the preview share is `wikipedia_pageviews_preview_try_pageviews`.
 
-Wait for **Deploy Blueprints** to finish. It loads public Wikipedia data and posts a comment with preview links. The full plan is in the workflow run summary. The preview Dive and its preview share are readable only by the deployment service account, so to see the dashboard before merging, run it locally as described in [work locally](#work-locally-optional). The production Dive is shared with your organization when you deploy production.
+**You can stop here.** Closing the PR without merging triggers cleanup. Check **Cleanup Preview Blueprints** in Actions to confirm it finished. A closed preview link will stop working.
 
-Change an example file for this first PR: an empty commit or a top-level README-only change does not trigger deployment. Fork PRs validate without deployment credentials.
+### Let a reviewer open the preview
+
+The starter gives the deployment identity access to the preview. A link in the PR does not grant other people permission. To let one person see the dashboard **and** query its data, replace `alex` with their MotherDuck username in both edits below. Make them on the preview branch. Keep the existing siblings of each block.
+
+In [the Flight manifest](../flights/wikipedia-pageviews-ingest/blueprint.yml), add `grants` inside `resources.shares.pageviews.targets.preview`. The updated preview block should look like this.
+
+```yaml
+preview:
+  name: ${var.share}${var.preview_suffix}
+  database: ${var.database}${var.preview_suffix}
+  access: RESTRICTED
+  visibility: HIDDEN
+  dropDatabase: true
+  grants:
+    users: [alex]
+```
+
+In [the Dive manifest](../dives/wikipedia-pageviews/blueprint.yml), add the same user to the existing `resources.dives.pageviews.targets.preview.grants` block.
+
+```yaml
+preview:
+  title: Wikipedia Pageviews:${target.branch} (Preview)
+  status: draft
+  grants:
+    organization: false
+    users: [alex]
+```
+
+Commit both edits and check the new PR plan for the two grants. Ask the reviewer to sign into that MotherDuck organization and open the new Dive link. No Flight run grant is required to view this dashboard.
+
+These overrides apply to **every future preview** if merged. For a one-off review, remove them before merging. The default additive mode keeps grants already made until the preview is cleaned up or the grants are explicitly revoked. See [access and revocation](blueprint-yml-reference.md#dives).
 
 ## 3. Deploy production
 
-Merge the PR into `main`. The workflow deploys the changed packages to production and shows its plan in the Actions job summary. Preview resources are cleaned up when the PR closes.
+Merge the PR into `main` when you are ready for organization-wide access. Open the **push** run of **Deploy Blueprints** and check **Deployment Verification**. In MotherDuck, open **Dives → Wikipedia Pageviews** and look for the three articles. The Flight runs on deployment and refreshes daily at 06:17 UTC. The PR cleanup removes the branch resources independently.
 
-A manual deployment with no package selection deploys the Wikipedia pipeline and dashboard, plus any projects you add. The optional NCS example under `examples/` is not deployed. See [enable NCS](examples/ncs-field-recovery.md).
-
-The Wikipedia Flight has a daily schedule (`scheduleCron: 17 6 * * *`) in production. Preview schedules are always disabled.
+A manual run without a package selection deploys every enabled package. Files under `examples/` stay inactive until you [copy an example](examples/README.md) into a discovered directory.
 
 ### Remove the example
 
-When you no longer need the starter, add your own package first (`make new-project NAME`), because a repository without packages fails `make validate`. Then delete `flights/wikipedia-pageviews-ingest/` and `dives/wikipedia-pageviews/` in a pull request. `md-blueprints init --force` does not re-create them. Removing source files never deletes deployed production resources. If the example already reached production, delete the **Wikipedia Pageviews** Dive, the `wikipedia-pageviews` Flight, and the `wikipedia_pageviews` share and database in MotherDuck yourself. Check the exact names in the package manifests first.
+Add at least one package of your own first. Validation requires a package. Check for consumers of the starter with `make list`. If it reached production, record its IDs, stop the scheduled Flight and follow [retire a package](repository-reference.md#retire-a-package). Deleting the folders alone leaves production resources and schedules running.
+
+Remove `dives/wikipedia-pageviews/` and `flights/wikipedia-pageviews-ingest/` together after removing or repointing their consumers. Run `make validate` before merging. The default production objects are the **Wikipedia Pageviews** Dive, the `wikipedia-pageviews` Flight, and the `wikipedia_pageviews` share and database. Check the actual names and owners before deleting anything in MotherDuck.
 
 ## Work locally (optional)
 
-Install Python 3.10+ and Git, clone your repository, and run:
+From a clone of your generated repository, use Git, Make and Python 3.10+ with `venv`. The first run downloads the version pinned in the Makefile.
 
 ```bash
+make list
 make validate
+make render-preview wikipedia-pageviews
 ```
 
-For dashboard development, install Node.js 22+ and run:
+These commands read local manifests. Rendering shows the names and configuration for a simulated branch called `feature/local`. To inspect your own branch, run `.venv/bin/md-blueprints render --branch try-pageviews --blueprints wikipedia-pageviews`.
+
+| Goal | Command | What it uses |
+| --- | --- | --- |
+| Build the Dive without a token | `make preview-smoke wikipedia-pageviews` | Node.js 22.12+ and npm. The build neither executes queries nor checks data access. |
+| Run a local dashboard | `make setup`, then `make preview wikipedia-pageviews` | A local token and an existing share. See below. |
+| Read the live plan | `make plan BRANCH=try-pageviews NAME=wikipedia-pageviews` | The target's token and the supported MotherDuck CLI installed by `make install-deploy`. |
+| Check a deployed dashboard | `make verify NAME=wikipedia-pageviews` | The production token. Set `BRANCH=try-pageviews` to check a branch instead. |
+
+For a live local dashboard, put a personal read/write token with the intended access in `VITE_MOTHERDUCK_TOKEN` in the ignored `.dive-preview/.env`. Restart the dev server after changing it. Keep the server private and run only trusted source. The smoke build is for checking compilation only. Never publish its output. A Dive can issue queries or start Flights with your permissions.
+
+The local starter looks up `wikipedia_pageviews` from `REQUIRED_DATABASES` in the Dive source. It needs the **stable share** by default. Checking out a Git branch does not switch that lookup. A deployed preview gets its branch-specific mounts from `blueprint.yml`. Use the [reviewer steps](#let-a-reviewer-open-the-preview) to see the hosted preview before the first merge.
+
+## Add Blueprints to an existing repository
+
+Work on a branch. Generate the template in a separate temporary directory so you can compare files without overwriting yours. Use Python 3.10+ with `venv` and Git.
 
 ```bash
-make setup
-make preview-smoke wikipedia-pageviews
+scratch="$(mktemp -d)"
+python3 -m venv "$scratch/cli"
+"$scratch/cli/bin/python" -m pip install "md-blueprints @ git+https://github.com/motherduckdb/motherduck-blueprints.git@v0.12.0"
+"$scratch/cli/bin/md-blueprints" init "$scratch/starter"
 ```
 
-Validation and preview builds do not connect to MotherDuck. To open a live local preview after deploying the data, set `VITE_MOTHERDUCK_TOKEN` in the ignored `.dive-preview/.env`, then run `make preview wikipedia-pageviews`. A personal read/write token works for local preview, which only reads data. Keep it private. CI always uses the service-account token.
+1. Start with `motherduck.yml` at your repository root. Merge the template's Makefile targets, ignore rules and agent instructions into your own files. Keep your license and README. Copy `schemas/` for editor support, `docs/` for the local guides and `.dive-preview/` if you build Dives.
+2. Choose your first package. Copy both Wikipedia packages for the walkthrough, scaffold a new project with `make new-project revenue`, or [import existing resources](adopt-existing-resources.md). Review names, grants and schedules.
+3. Run `make list` and `make validate`. To start with validation only, [use this workflow](github-action.md#validate-pull-requests).
+4. When you want deployments, integrate the template's deploy and cleanup callers under `.github/workflows/`. Check branch names, paths, permissions and [environment rules](#protect-your-github-repository). The PR workflow compares `motherduck.yml` against the base branch, so land the manifest before enabling that workflow. A push changing the workflow can deploy every enabled package.
 
-Create a new pipeline and dashboard with `make new-project revenue`. Edit its files under `projects/revenue/`, run `make validate`, and open a PR. For separate pipeline and dashboard packages, see the [repository reference](repository-reference.md). For a transformation, a data monitor, or a Guide, start from an [example](examples/README.md).
+For a manifest in a subdirectory, use the [direct action](github-action.md#inputs) with `root` set to that directory.
 
 ## If something does not work
 
 | What you see | What to check |
 | --- | --- |
-| No deployment run | Change a file inside an example package and open the PR against `main`. |
+| No deployment run | Edit a file inside an active package and target `main`. A root README change or files under `examples/` alone do not trigger deployment. |
+| A preview link says access denied | [Grant the reviewer access to both the Dive and the share](#let-a-reviewer-open-the-preview). Confirm the PR is still open. |
+| The local dashboard cannot find its share | The starter expects the stable share. [Check the local mount and token](#work-locally-optional) or use the hosted branch preview. |
+| `Verification found` or `Verification could not check` | Read the resource names in the failure, then run `make plan` against the same target. A failed postcheck leaves applied changes in place. [Check permissions and filters](breaking-changes.md#verify-managed-access). |
+| `make list` is missing | Older Makefiles keep their original targets. After [upgrading](tooling-and-schema-versioning.md#upgrade-to-0120), use `.venv/bin/md-blueprints list`. |
 | Waiting for approval | Approve the deployment in Actions if you configured required environment reviewers. Reject runs you no longer need, such as cleanup for a Dependabot branch. |
 | Production deploy stays queued | An older production run is waiting for approval, and later `main` deploys queue behind it. Approve or reject the older run; the queued runs then deploy in order. If you reject a run, run **Deploy Blueprints** manually for `prod` so that its changes deploy too. |
 | A production deploy failed | Later pushes deploy only the packages they change. Re-run the failed job, or run **Deploy Blueprints** manually for `prod`. |
 | A deploy stops after two hours | The deploy job reached its `timeout-minutes`. Set a larger value under `with:` in `.github/workflows/deploy_blueprints.yaml`. |
 | Missing token | Put `MOTHERDUCK_TOKEN` in **Settings → Environments → motherduck-production**, not repository secrets. |
-| `MOTHERDUCK_TOKEN is required` although the environment secret exists | The calling workflow does not pass the secret, so GitHub gives the reusable job an empty string. Run `make upgrade`, which adds `secrets: MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}` to the deploy and cleanup callers. `make doctor` reports callers that are missing it or use `secrets: inherit`, which GitHub ignores across organizations. |
+| `MOTHERDUCK_TOKEN is required` although the environment secret exists | Check the selected environment, branch restrictions and token forwarding in the caller. Run `make upgrade`, which adds `secrets: MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}` to the deploy and cleanup callers. `make doctor` reports callers that are missing it or use `secrets: inherit`, which GitHub ignores across organizations. |
 | Permission error from MotherDuck | Check the service account's privileges. Custom roles and Dive endorsements need admin. Builders can share Guides they own. |
-| `RBAC preflight failed: target requires the admin role` | The deployment identity does not have the `admin` role, either directly or through a custom role. The check runs before any write and stops every selected package. Grant `admin` to the service account, or set `deploy: false` on the roles it names or remove the requested Dive endorsement. |
+| `RBAC preflight failed: target requires the admin role` | The deployment identity does not have the `admin` role, either directly or through a custom role. The check runs before any write and stops every selected package. Check whether you need the specified role or endorsement change before requesting admin access. |
 | `member(s) are not users in this organization`, `grant user(s) are not users in this organization`, or `run grant user(s)` or `read grant user(s) are not users in this organization` | A role `members` entry, or a share, Flight, Dive, or Guide `grants.users` entry, names a username that is not in the deployment identity's organization. Nothing was written. Fix the spelling or remove the user. |
 | `run grant role(s)` or `read grant role(s) do not exist and are not selected for deployment` | A Flight, Dive, or Guide lists a role in `grants.roles` that does not exist and that this run does not create. Nothing was written. Create the role first, or deploy its `roles/` package in the same run. Roles never deploy to preview, so a preview needs an existing role or `roles: []` under `targets.preview`. |
 | `MotherDuck cannot create role '<name>'` | A role you deploy for the first time has a name MotherDuck refuses, usually because it contains a hyphen. Nothing was written. Rename the role, for example `finance-team` to `finance_team`, and update `includedRoles` and share `grants.roles` that name it. |
@@ -77,7 +136,7 @@ Create a new pipeline and dashboard with `make new-project revenue`. Edit its fi
 | `Dives cannot import "@tanstack/query-core"` from `make preview` or `make preview-smoke` | The preview installs this package only for `useSQLQuery`, and production Dives cannot import it. Use the `useSQLQuery` options and result fields instead. |
 | `Table Function with name md_list_roles_for_user does not exist` | Blueprints v0.4.0 to v0.7.4 used this function for the admin check, but MotherDuck does not provide it. Run `make upgrade` to move to v0.7.5 or newer. |
 | Local Python setup fails | Select a working interpreter, for example `make validate PYTHON=python3.13`. |
-| No preview comment on a fork PR | Expected: fork PRs validate only. Use a branch in your own repository to deploy. |
+| No preview comment on a fork or Dependabot PR | These PRs validate without deployment credentials. Review the changes before running them on a trusted branch. |
 | `Unable to resolve action motherduckdb/motherduck-blueprints@vX.Y.Z` | The pinned release does not exist. Run `make upgrade` to move every pin to a published release. |
 | `requiredCliVersion` error | The repository needs a newer CLI than the one installed. Run `make upgrade`, then `make setup`. |
 | `pins duckdb 2.0.0, and MotherDuck refuses connections from DuckDB 2.0.0 clients` from `make validate` | MotherDuck supports DuckDB 1.4 and newer clients, except 2.0.0. Change the Flight's `requirements.txt` to `duckdb==2.0.1`, the version Blueprints pins. |
@@ -96,7 +155,7 @@ Add staging when production credentials must not be available to pull requests o
 1. Create a second MotherDuck service account for staging.
 2. Create a GitHub Environment named `motherduck-staging` and add its token as an environment secret named `MOTHERDUCK_TOKEN`.
 3. Change `targets.preview.environment` and `targets.preview.deployment.identity` to the staging environment and service account.
-4. Add the conventional staging target:
+4. Merge the following settings into the existing targets. Preserve the root variables, the production `preview_suffix: ""` override and any other settings you rely on. Use the same empty suffix for staging if your stable resources use `${var.preview_suffix}`.
 
 ```yaml
 targets:
@@ -151,7 +210,7 @@ Promotion reconciles the tagged code under the production service account. It do
 
 ## Keep the tooling current
 
-Run `make upgrade` to update the CLI, reusable workflows, and any direct action pins together and show the diff. It does not commit, push, or overwrite workflow settings. Use `make upgrade VERSION=X.Y.Z` to select a release, or `.venv/bin/md-blueprints upgrade` for a dry run. The scheduled Doctor workflow reports outdated tooling and configuration problems. See [upgrades and migrations](tooling-and-schema-versioning.md).
+Review the [upgrade checklist](tooling-and-schema-versioning.md#upgrade-to-0120) before changing any pins. The scheduled Doctor workflow reports outdated tooling and configuration problems.
 
 For existing resources, run `make install-deploy`, authenticate with `motherduck login`, check `motherduck status`, then run `make export`. Follow the [adoption guide](adopt-existing-resources.md) before enabling deployment. Other live local commands require the target token through your secret manager. For a custom workflow, see [GitHub Action inputs](github-action.md).
 

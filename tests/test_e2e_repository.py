@@ -299,3 +299,20 @@ def test_changed_warns_that_a_removed_package_stays_deployed(starter: Path, md_c
     assert result.json() == []
     assert "package 'wikipedia-pageviews' was removed from the repository" in result.stderr
     assert "docs/repository-reference.md#retire-a-package" in result.stderr
+
+
+def test_list_describes_local_declarations_in_dependency_order(starter: Path, md_cli: Cli) -> None:
+    md_cli.ok("new", "guide", "notes", "--root", str(starter))
+    before = snapshot(starter)
+    rows = md_cli.ok("list", "--root", str(starter), "--json", token=False).json()
+    assert [row["name"] for row in rows] == ["notes", *STARTER]
+    assert rows[0]["resources"] == ["guides.guide"]
+    assert rows[1]["resources"] == ["flights.pageviews_loader", "shares.pageviews"]
+    assert rows[2] == {
+        "name": "wikipedia-pageviews", "manifest": "dives/wikipedia-pageviews/blueprint.yml",
+        "resources": ["dives.pageviews"], "depends_on": ["wikipedia-pageviews-ingest"],
+    }
+    text = md_cli.ok("list", "--root", str(starter), token=False).stdout
+    assert "Depends on: wikipedia-pageviews-ingest" in text
+    assert "pageviews-weekly-trends" not in text and "scheduleCron" not in text
+    assert md_cli.fake.queries() == [] and snapshot(starter) == before
