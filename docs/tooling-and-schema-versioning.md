@@ -24,7 +24,7 @@ Run `make upgrade` to update `CLI_VERSION` in `Makefile` and every Blueprints wo
 Customer workflows should pin an immutable release tag:
 
 ```yaml
-- uses: motherduckdb/motherduck-blueprints@v0.11.4
+- uses: motherduckdb/motherduck-blueprints@v0.12.0
   with:
     command: validate
 ```

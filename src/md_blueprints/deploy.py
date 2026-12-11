@@ -188,8 +188,7 @@ REJECTED_TOKEN = re.compile(
     re.IGNORECASE,
 )
 FLIGHT_RUN_START_GRACE_SECONDS = 120
-# The privilege that `grants` manages on each kind: GRANT RUN ON FLIGHT, GRANT READ ON DIVE.
-OBJECT_GRANT_PRIVILEGES = {"flight": "run", "dive": "read"}
+OBJECT_GRANT_PRIVILEGES = {"flight": "run", "dive": "read", "guide": "read"}
 NEW_DIVE_WITHOUT_GRANTS_NOTE = (
     "no grants declared: MotherDuck makes a new Dive readable only by its owner, the deployment identity, "
     "unless the organization still gives new Dives an organization grant. "
@@ -493,6 +492,8 @@ class PlanRecord:
     notes: str = ""
     current_status: str | None = None
     desired_status: str | None = None
+    # Internal to verification. The JSON plan contract stays unchanged.
+    grant_drift: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -595,6 +596,7 @@ class Deployer:
         # verify is read-only; an expiring token is a deploy concern, not a verification failure.
         self._check_access_tokens = True
         self._warned_tokens: set[str] = set()
+        self._guide_sharing_owner: str | None = None
         self.rendered_by_name: dict[str, RenderedBlueprint] = {}
         self.target: str | None = None
         # MD_LIST_* pages read while a plan is built. Plans never write, so one scan per list serves every
@@ -680,6 +682,8 @@ class Deployer:
                 desired_status = before.current_status or ("draft" if before.action == "create" else None)
             if desired_status and record.current_status != desired_status:
                 problems.append(f"{record.blueprint}.{record.key} status is {record.current_status}, expected {desired_status}")
+            if record.grant_drift:
+                problems.append(f"{label} grants differ from the manifest: {record.grant_drift}")
         if problems:
             checked = sum(record.action not in {"validated_only", "skipped"} for record in actual)
             raise ValidationError(
@@ -937,11 +941,11 @@ class Deployer:
             for role in blueprint.roles.values()
             if role.get("deploy")
         }
-        # Run grants on Flights and read grants on Dives share one shape and one set of checks.
+        # All object grants share the same user and role catalogs.
         object_grants = [
             grants
             for blueprint in rendered
-            for resource in (*blueprint.flights.values(), *blueprint.dives.values())
+            for resource in (*blueprint.flights.values(), *blueprint.dives.values(), *blueprint.guides.values())
             if resource.get("deploy") is not False and isinstance(grants := resource.get("grants"), dict)
         ]
         needs_role_catalog = bool(managed_role_names) or any(
@@ -1209,7 +1213,11 @@ class Deployer:
                         )
                     )
                 else:
-                    records.append(self._guide_plan_record(blueprint, key, guide))
+                    record = self._guide_plan_record(blueprint, key, guide)
+                    self._plan_object_grants(
+                        record, guide.get("grants"), "guide", live_role_names | managed_role_names, org_users,
+                    )
+                    records.append(record)
         return records
 
     def _build_cleanup_plan(
@@ -1574,12 +1582,12 @@ class Deployer:
 
         title = str(guide["title"])
         if guide.get("id"):
-            return self._note_guide_unsharing(self._bound_resource_record(blueprint, "guide", key, guide), guide)
+            return self._plan_guide_access(self._bound_resource_record(blueprint, "guide", key, guide), guide)
         ids = self._list_guide_ids(title, str(guide.get("topic", "")))
         if not ids:
             return PlanRecord(blueprint.name, "guide", key, title, "create", False, None)
         if len(ids) == 1:
-            return self._note_guide_unsharing(PlanRecord(
+            return self._plan_guide_access(PlanRecord(
                 blueprint.name, "guide", key, title, "update", True, ids[0], self._name_match_note("Guide", title),
             ), guide)
         return PlanRecord(
@@ -1593,21 +1601,25 @@ class Deployer:
             "duplicate Guide topic/title; set id explicitly",
         )
 
-    def _note_guide_unsharing(self, record: PlanRecord, guide: dict[str, object]) -> PlanRecord:
-        """Say when deploy would make an organization Guide private, for example one shared in the web app.
-
-        Since MotherDuck release v2.0.1-2026-12-68, a Guide's owner can remove organization access without
-        the admin-only sharing capability, so this deploy succeeds for any owner.
-        """
-        if record.action != "update" or not record.id or str(guide.get("access", "user")) != "user":
+    def _plan_guide_access(self, record: PlanRecord, guide: dict[str, object]) -> PlanRecord:
+        """Check Builder ownership and distinguish organization access from named grants."""
+        if record.action != "update" or not record.id:
+            return record
+        owner = self._guide_sharing_owner if self._shares_guide(guide) else None
+        if owner is None and guide.get("access") == "organization":
             return record
         try:
-            rows = self._query_rows(f"SELECT access FROM MD_GET_GUIDE(id := {sql_string(record.id)}::UUID)")
+            rows = self._query_rows(f"SELECT access, owner_name FROM MD_GET_GUIDE(id := {sql_string(record.id)}::UUID)")
         except CommandError:
+            if owner is not None:
+                raise
             return record
-        if rows and rows[0] and str(rows[0][0]) == "organization":
+        if owner is not None and (len(rows) != 1 or rows[0][1] != owner):
+            record.action = "error"
+            record.notes = "Builders can share only Guides they own. Use the Guide owner's deployment identity"
+        elif rows and rows[0] and rows[0][0] == "organization" and guide.get("access", "user") == "user":
             note = (
-                "live Guide is shared with the organization; deploy makes it private. "
+                "deploy removes organization access. Named grants are separate. "
                 "Set access: organization to keep it shared"
             )
             record.notes = f"{record.notes}; {note}" if record.notes else note
@@ -2192,17 +2204,35 @@ class Deployer:
             "or remove instanceType to keep the current size."
         )
 
+    @staticmethod
+    def _shares_guide(guide: dict[str, object]) -> bool:
+        grants = guide.get("grants")
+        return guide.get("access") == "organization" or (
+            isinstance(grants, dict) and bool(grants.get("roles") or grants.get("users"))
+        )
+
     def _preflight_rbac(self, rendered: list[RenderedBlueprint]) -> None:
-        admin_reasons: list[str] = []
-        for blueprint in rendered:
-            if any(role.get("deploy") for role in blueprint.roles.values()):
-                admin_reasons.append(f"{blueprint.name} manages roles")
-            if any(
-                guide.get("deploy") and guide.get("access") == "organization"
-                for guide in blueprint.guides.values()
-            ):
-                admin_reasons.append(f"{blueprint.name} publishes organization Guides")
-        self._require_admin(admin_reasons)
+        self._guide_sharing_owner = None
+        admin_reasons = [
+            f"{bp.name} manages roles" for bp in rendered if any(role.get("deploy") for role in bp.roles.values())
+        ]
+        if admin_reasons:
+            self._require_admin(admin_reasons)
+            return
+        shared = [
+            f"{bp.name}.{key}" for bp in rendered for key, guide in bp.guides.items()
+            if guide.get("deploy") and self._shares_guide(guide)
+        ]
+        if shared:
+            user, roles = self._deployment_roles()
+            if "admin" in roles:
+                return
+            if "builder" not in roles:
+                raise ValidationError(
+                    f"RBAC preflight failed: sharing Guides ({', '.join(shared)}) requires builder or admin. "
+                    "Next: deploy as the Guide owner with the builder role or use an admin."
+                )
+            self._guide_sharing_owner = user
 
     def _preflight_endorsements(self, records: list[PlanRecord]) -> None:
         """Endorsing a Dive needs an admin; check before any write instead of failing after other changes."""
@@ -2213,14 +2243,16 @@ class Deployer:
             and record.desired_status == "endorsed" and record.current_status != "endorsed"
         ], hint=breaking_change("endorse-requires-admin"))
 
-    def _require_admin(self, admin_reasons: list[str], *, hint: str = "") -> None:
-        if not admin_reasons:
-            return
-
+    def _deployment_roles(self) -> tuple[str, set[str]]:
         # SHOW ROLES TO USER needs a literal name and lists inherited roles too.
         user = self._sql("SELECT current_user").strip()
         rows = self._query_rows(f"SHOW ROLES TO USER {quote_name(user)}")
-        roles = {str(row[0]).lower() for row in rows}
+        return user, {str(row[0]).lower() for row in rows}
+
+    def _require_admin(self, admin_reasons: list[str], *, hint: str = "") -> None:
+        if not admin_reasons:
+            return
+        _, roles = self._deployment_roles()
         if "admin" not in roles:
             reasons = "; ".join(admin_reasons)
             raise ValidationError(
@@ -2257,7 +2289,7 @@ class Deployer:
         known_roles: set[str],
         org_users: dict[str, bool] | None,
     ) -> None:
-        """Check a Flight's or Dive's ``grants`` and add what deploy will change to the plan record."""
+        """Check declared grantees and add the proposed changes to the plan record."""
         if not isinstance(grants, dict):
             if kind == "dive" and record.action == "create":
                 record.notes = "; ".join(note for note in (record.notes, NEW_DIVE_WITHOUT_GRANTS_NOTE) if note)
@@ -2281,13 +2313,27 @@ class Deployer:
             record.action = "error"
             record.notes = "; ".join(problems)
             return
-        grant_note = self._object_grant_plan_note(
-            kind, grants, str(record.id) if record.action == "update" else None,
-        )
+        try:
+            additions, revocations = self._object_grant_changes(kind, grants, record.id)
+        except CommandError as exc:
+            if kind == "guide":
+                record.action = "error"
+                record.notes = (
+                    f"Cannot read Guide grants: {exc}. Next: check the deployment identity and "
+                    "use MotherDuck release v2.0.1-2026-12-238 or newer."
+                )
+                return
+            grant_note = f"{privilege} grants will be reconciled; current grants could not be read at plan time"
+            if grants.get("mode") == "authoritative":
+                grant_note += f"; {AUTHORITATIVE_NOTE}"
+        else:
+            grant_note = self._object_grant_plan_note(kind, grants, record.id, additions, revocations)
+            if kind == "guide" and (additions or revocations):
+                record.grant_drift = grant_note
         record.notes = "; ".join(note for note in (record.notes, grant_note) if note)
 
     def _current_object_grantees(self, kind: str, object_id: str) -> tuple[set[str], set[str], bool]:
-        """Roles, users, and whether the organization hold the Flight's ``run`` or the Dive's ``read``."""
+        """Read only grants for the privilege managed on this object."""
         privilege = OBJECT_GRANT_PRIVILEGES[kind]
         rows = self._query_rows(
             "SELECT grantee_name, grantee_type, privilege "
@@ -2303,7 +2349,8 @@ class Deployer:
     ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
         """Grantees to add and to revoke, as (``role``/``user``/``organization``, name) pairs.
 
-        MotherDuck matches Flight and Dive grantee names without regard to case, so the comparison does too.
+        MotherDuck matches grantee names without regard to case. Guide organization access
+        is managed separately by MD_SET_GUIDE_ACCESS, even in authoritative mode.
         """
         raw_roles, raw_users = grants.get("roles"), grants.get("users")
         roles = {str(value) for value in raw_roles} if isinstance(raw_roles, list) else set()
@@ -2314,13 +2361,13 @@ class Deployer:
         )
         additions = [("role", value) for value in sorted(users_missing_from(roles, current_roles))]
         additions += [("user", value) for value in sorted(users_missing_from(users, current_users))]
-        if organization and not current_organization:
+        if kind != "guide" and organization and not current_organization:
             additions.append(("organization", ""))
         revocations: list[tuple[str, str]] = []
         if grants.get("mode") == "authoritative":
             revocations += [("role", value) for value in sorted(users_missing_from(current_roles, roles))]
             revocations += [("user", value) for value in sorted(users_missing_from(current_users, users))]
-            if current_organization and not organization:
+            if kind != "guide" and current_organization and not organization:
                 revocations.append(("organization", ""))
         return additions, revocations
 
@@ -2330,16 +2377,16 @@ class Deployer:
             grantee_type.upper() + (f" {quote_name(name)}" if name else "") for grantee_type, name in grantees
         )
 
-    def _object_grant_plan_note(self, kind: str, grants: dict[str, object], object_id: str | None) -> str:
+    @staticmethod
+    def _object_grant_plan_note(
+        kind: str, grants: dict[str, object], object_id: str | None,
+        additions: list[tuple[str, str]], revocations: list[tuple[str, str]],
+    ) -> str:
         privilege = OBJECT_GRANT_PRIVILEGES[kind]
         authoritative = grants.get("mode") == "authoritative"
         tail = [AUTHORITATIVE_NOTE] if authoritative else []
-        try:
-            additions, revocations = self._object_grant_changes(kind, grants, object_id)
-        except CommandError:
-            return "; ".join(
-                [f"{privilege} grants will be reconciled; current grants could not be read at plan time", *tail]
-            )
+        if kind == "guide" and authoritative:
+            tail = ["mode: authoritative revokes undeclared user and role grants, including those made outside Blueprints"]
 
         def readable(grantees: list[tuple[str, str]]) -> str:
             return ", ".join(f"{grantee_type} {name}".strip() for grantee_type, name in grantees)
@@ -2356,15 +2403,19 @@ class Deployer:
             return "; ".join(tail)
         return "; ".join([*(notes or [f"{privilege} grants already match"]), *tail])
 
-    def _reconcile_object_grants(self, kind: str, object_id: str, grants: dict[str, object]) -> None:
+    def _apply_object_grants(
+        self, kind: str, object_id: str, additions: list[tuple[str, str]], revocations: list[tuple[str, str]],
+    ) -> None:
         privilege = OBJECT_GRANT_PRIVILEGES[kind].upper()
         target = f"{privilege} ON {kind.upper()} {sql_string(object_id)}"
-        additions, revocations = self._object_grant_changes(kind, grants, object_id)
         # One statement per direction: MotherDuck applies a grantee list all or nothing.
         if additions:
             self._sql(f"GRANT {target} TO {self._object_grantee_sql(additions)};")
         if revocations:
             self._sql(f"REVOKE {target} FROM {self._object_grantee_sql(revocations)};")
+
+    def _reconcile_object_grants(self, kind: str, object_id: str, grants: dict[str, object]) -> None:
+        self._apply_object_grants(kind, object_id, *self._object_grant_changes(kind, grants, object_id))
 
     @staticmethod
     def _revocation_summary(roles: set[str], users: set[str]) -> str:
@@ -2666,6 +2717,15 @@ class Deployer:
         if external_id:
             version_args.append(f'"external_id" := {sql_string(external_id)}')
 
+        grants = guide.get("grants")
+        additions: list[tuple[str, str]] = []
+        if isinstance(grants, dict):
+            # Refresh after planning. A new Guide starts without any named grants.
+            additions, revocations = self._object_grant_changes("guide", grants, plan.id)
+            if plan.action == "update" and plan.id and revocations:
+                # Do not expose new content to readers who are losing access.
+                self._apply_object_grants("guide", plan.id, [], revocations)
+
         if plan.action == "create":
             create_args = [
                 f'"title" := {sql_string(title)}',
@@ -2755,6 +2815,8 @@ class Deployer:
             raise ValidationError(f"Cannot deploy Guide {title} with plan action {plan.action}")
 
         plan.id = guide_id
+        if additions:
+            self._apply_object_grants("guide", guide_id, additions, [])
         return f"| {PlanFormatter._escape_cell(title)} | {guide_id} |" if target == "preview" else None
 
     def _guide_references_sql(

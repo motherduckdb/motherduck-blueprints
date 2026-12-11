@@ -284,8 +284,17 @@ resources:
       topic: finance/revenue
       source: guide.md
       description: Canonical finance definitions.
-      access: organization
+      access: user
+      grants:
+        roles: [finance]
+        users: [alex]
       deploy: true
+      targets:
+        preview:
+          title: Trusted metrics - ${target.branch}
+          grants:
+            roles: []
+            users: []
       references:
         - type: catalog
           share: events
@@ -296,10 +305,15 @@ resources:
           resource: dashboard
 ```
 
-A validation-only Guide requires `source`; a deployed Guide also requires `title`. `topic`, `description`, `access`, `references`, `changeComment`, `externalId`, `cleanup`, and target overrides are optional.
+Target overrides merge with the base grants. The example clears both lists in preview so a new preview starts private. To remove existing preview readers as well, use `mode: authoritative` in the preview override.
+
+A validation-only Guide requires `source`; a deployed Guide also requires `title`. `topic`, `description`, `access`, `grants`, `references`, `changeComment`, `externalId`, `cleanup`, and target overrides are optional.
 
 - `deploy` defaults to `false` for compatibility. `deploy: true` creates the Guide and publishes versioned content and references during selected deployments.
-- `access` is `user` by default or `organization`, which requires an admin deployment identity. Deploy sets the live Guide's access to the manifest's value, so a Guide shared with the organization in the web app becomes private again on the next deploy unless the manifest says `access: organization`. `plan` notes when that would happen. Since MotherDuck release `v2.0.1-2026-12-68`, a Guide's owner can make it private without the admin role; sharing it with the organization still needs one. Deploy makes a Guide private before it saves new content, and shares it only after everything else is saved.
+- `access` controls the organization grant. The default `user` removes organization-wide access on deploy. Anyone with a direct or role grant can still read the Guide. Set `organization` to share with everyone.
+- Since MotherDuck release `v2.0.1-2026-12-238`, Builders can share Guides they own. Admins can manage sharing on any Guide. A Guide grant gives no access to the data or resources it references.
+- With Blueprints 0.12.0 or newer, use `grants.roles` and `grants.users` for named readers. Omit `grants` to leave them alone. The default `additive` mode preserves undeclared readers. Use `authoritative` only if Blueprints owns all user and role grants. It revokes undeclared readers, including those added in the web app. For owner-only access, set `access: user` and `grants: {mode: authoritative}`.
+- `plan` checks roles and usernames, lists changes, and stops if it cannot read the grants it manages. Deploy removes access before updating content and adds readers after saving it. A failure can leave access narrower than intended. Run `plan` again before retrying. `verify` checks declared user and role grants.
 - Deploy appends a Guide version only when the content or the references differ from the live Guide, so redeploying an unchanged Guide adds nothing to its history. In GitHub Actions the commit SHA is recorded as the external ID of a version that is appended.
 - Set `externalId` to label versions yourself. A value that differs from the live version's also appends a version for unchanged content.
 

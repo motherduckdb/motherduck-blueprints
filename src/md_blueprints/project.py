@@ -867,6 +867,11 @@ class Project:
             guide.setdefault("topic", "")
             guide.setdefault("description", "")
             guide.setdefault("access", "user")
+            grants = guide.get("grants")
+            if isinstance(grants, dict):
+                grants.setdefault("roles", [])
+                grants.setdefault("users", [])
+                grants.setdefault("mode", "additive")
             guide.setdefault("references", [])
             guide.setdefault("cleanup", True)
             guide["deploy"] = guide.get("deploy", False)
@@ -1266,6 +1271,7 @@ class Project:
             access = str(guide.get("access", "user"))
             if access not in GUIDE_ACCESS:
                 raise ValidationError(f"guides.{key}.access must be one of {', '.join(sorted(GUIDE_ACCESS))}")
+            self._validate_grants(guide.get("grants"), f"guides.{key}.grants")
             if target == "preview" and guide.get("deploy"):
                 if guide.get("id"):
                     raise ValidationError(f"preview Guide {blueprint.name}.{key} must not use a production id")

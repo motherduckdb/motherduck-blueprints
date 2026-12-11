@@ -120,6 +120,8 @@ def test_doctor_warns_about_authoritative_roles_and_share_grants(
     from md_blueprints.scaffold import run_new
 
     run_init(tmp_path)
+    guide = run_new(tmp_path, "guide", "handbook") / "blueprint.yml"
+    guide.write_text(guide.read_text().replace("deploy: false", "deploy: true\n      grants: {mode: authoritative}"))
     role = run_new(tmp_path, "role", "analysts") / "blueprint.yml"
     role.write_text(role.read_text().replace("mode: additive", "mode: authoritative"))
     producer = tmp_path / "flights/wikipedia-pageviews-ingest/blueprint.yml"
@@ -140,6 +142,7 @@ def test_doctor_warns_about_authoritative_roles_and_share_grants(
 
     output = capsys.readouterr().out
     assert "motherduck_role_grant or motherduck_share_grant" in output
+    assert "handbook guides.guide.grants" in output
     assert "wikipedia-pageviews dives.pageviews.grants" in output
     assert "wikipedia-pageviews-ingest shares." in output
     assert "wikipedia-pageviews-ingest flights.pageviews_loader.grants" in output

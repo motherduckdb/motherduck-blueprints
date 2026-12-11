@@ -213,13 +213,13 @@ Dive source imports from `@motherduck/react-sql-query` only what production Dive
 
 ## Guides
 
-Declare Guide assets with `resources.guides`. They remain source-validation-only by default; `deploy: true` enables create, version, metadata, access, reference, and preview-cleanup lifecycle management. Organization-wide Guides require an admin deployment identity. `resources.context` is deprecated. It is still accepted for validation only. Rename it to `resources.guides`.
+Declare Guide assets with `resources.guides`. They remain source-validation-only by default; `deploy: true` enables create, version, metadata, access, reference, and preview-cleanup lifecycle management. Builders can share Guides they own. Use [Guide grants](blueprint-yml-reference.md#guides) for roles and users. The `access` field controls organization-wide sharing. `resources.context` is deprecated. It is still accepted for validation only. Rename it to `resources.guides`.
 
 See [Manage Guides as code](guides-as-code.md) for the end-to-end workflow, including branch-scoped previews and repository resource references.
 
 ## RBAC
 
-Declare custom roles under `resources.roles` or scaffold a role package with `make new-role`. Roles deploy to stable staging and production targets, but never to preview, before resources that may grant access to them. Share `grants` can target roles and users, and Flight `grants` can also target the whole organization, in additive or authoritative mode. Role and organization-Guide changes run an admin capability preflight before the first mutation.
+Declare custom roles under `resources.roles` or scaffold a role package with `make new-role`. Roles deploy to stable staging and production targets, but never to preview, before resources that may grant access to them. Share `grants` can target roles and users, and Flight `grants` can also target the whole organization, in additive or authoritative mode. Role administration requires an admin. Blueprints checks sharing permissions before the first write.
 
 ## CI/CD
 

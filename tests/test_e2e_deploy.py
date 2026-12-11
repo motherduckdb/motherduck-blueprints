@@ -165,7 +165,7 @@ def _missing_admin(root: Path, fake: FakeMotherDuck) -> tuple[list[str], dict[st
     })
     fake.seed(user_roles=["builder"])
     return [], {}, [
-        "requires the admin role (analysts manages roles; handbook publishes organization Guides)",
+        "requires the admin role (analysts manages roles)",
         "the deployment identity has: builder",
     ]
 
@@ -713,3 +713,86 @@ def test_multi_line_mount_export_is_removed_before_upload(starter: Path, md_cli:
     assert create.count("export const REQUIRED_DATABASES") == 1
     assert '"path": "md:_share/' in create and '"alias": "wikipedia_pageviews"' in create
     assert "useSQLQuery" in create
+
+
+def test_guide_sharing_keeps_organization_and_named_grants_independent(starter: Path, md_cli: Cli) -> None:
+    fake = md_cli.fake
+    fake.seed(user_roles=["builder"], roles={"analysts": {}, "support": {}})
+    package = write_guide(starter, "runbook", {
+        "title": "Runbook", "access": "organization", "deploy": True, "grants": {"roles": ["analysts"]},
+        "targets": {"preview": {"title": "Runbook ${target.branch}", "access": "user", "grants": {"roles": []}}},
+    })
+    args = ("--root", str(starter), "--blueprints", "runbook")
+    key = ("runbook", "guide", "guide")
+    plan = records(md_cli.ok("plan", *args, "--json"))[key]
+    assert "will grant read to: role analysts" in plan["notes"]
+    preview_plan = records(md_cli.ok("plan", *args, "--target", "preview", "--branch", BRANCH, "--json"))[key]
+    assert "will grant" not in preview_plan["notes"]
+    assert fake.mutations() == []
+    md_cli.ok("deploy", *args)
+    guide_id = fake.ids("guides")["Runbook"]
+    assert fake.state()["guide_grantees"][guide_id] == [["analysts", "role"]]
+
+    # Reapplying an additive grant preserves other users and does not append a version.
+    fake.seed(guide_grantees={guide_id: [["Analysts", "role"], ["ops", "user"]]})
+    fake.clear_log()
+    md_cli.ok("deploy", *args)
+    assert fake.mutations() == []
+
+    edit_yaml(package / "blueprint.yml", lambda data: data["resources"]["guides"]["guide"].update(
+        grants={"roles": ["support"], "users": ["new reader"], "mode": "authoritative"},
+    ))
+    (package / "guide.md").write_text("# Revised runbook\n", encoding="utf-8")
+    plan = records(md_cli.ok("plan", *args, "--json"))[key]
+    assert "will revoke read from: role Analysts, user ops" in plan["notes"]
+    assert "organization" not in plan["notes"]
+    assert fake.mutations() == []
+    md_cli.ok("deploy", *args)
+    revoke, update, grant = fake.mutations()
+    assert revoke == f"""REVOKE READ ON GUIDE '{guide_id}' FROM ROLE "Analysts", USER "ops";"""
+    assert "MD_UPDATE_GUIDE(" in update
+    assert grant == f"""GRANT READ ON GUIDE '{guide_id}' TO ROLE "support", USER "new reader";"""
+    assert fake.state()["guides"][guide_id]["access"] == "organization"
+
+    # Omitting grants leaves named readers in place when organization access is removed.
+    def unshare(data: dict[str, Any]) -> None:
+        guide = data["resources"]["guides"]["guide"]
+        guide.pop("grants")
+        guide["access"] = "user"
+
+    edit_yaml(package / "blueprint.yml", unshare)
+    fake.clear_log()
+    md_cli.ok("deploy", *args)
+    assert fake.state()["guides"][guide_id]["access"] == "user"
+    assert fake.state()["guide_grantees"][guide_id] == [["support", "role"], ["new reader", "user"]]
+    assert not any("md_list_guide_grantees" in query for query in fake.queries())
+
+
+def test_guide_grants_fail_before_any_writes_and_verify_after_deploy(starter: Path, md_cli: Cli) -> None:
+    fake = md_cli.fake
+    write_guide(starter, "runbook", {"title": "Runbook", "deploy": True, "grants": {"roles": ["analysts"]}})
+    args = ("--root", str(starter))
+    fake.seed(user_roles=["explorer"])
+    assert "requires builder or admin" in md_cli.fails("deploy", *args).stderr
+    fake.seed(user_roles=["builder"])
+    assert "read grant role(s) do not exist" in md_cli.fails("deploy", *args, "--skip-verification").stderr
+    assert fake.mutations() == []
+
+    fake.seed(roles={"analysts": {}}, ignore_object_grants=True)
+    failed = md_cli.fails("deploy", *args, "--blueprints", "runbook")
+    assert "Deployment applied, but verification failed" in failed.stderr
+    assert "runbook.guide.guide grants differ" in failed.stderr
+    fake.clear_log()
+    assert "will grant read to: role analysts" in md_cli.fails("verify", *args, "--blueprints", "runbook").stderr
+    fake.seed(failures={"md_list_guide_grantees": "permission denied"})
+    assert "Cannot read Guide grants" in md_cli.fails("deploy", *args).stderr
+    guides = fake.state()["guides"]
+    guides[fake.ids("guides")["Runbook"]]["owner"] = "someone-else"
+    fake.seed(guides=guides, failures={})
+    assert "Builders can share only Guides they own" in md_cli.fails("deploy", *args).stderr
+    assert fake.mutations() == []
+
+
+def test_guide_organization_access_is_only_declared_in_access(starter: Path, md_cli: Cli) -> None:
+    write_guide(starter, "runbook", {"title": "Runbook", "grants": {"organization": True}})
+    assert "Unknown field 'organization'" in md_cli.fails("validate", "--root", str(starter)).stderr
