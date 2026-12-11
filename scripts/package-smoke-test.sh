@@ -26,8 +26,6 @@ create_venv() {
 
 cleanup() {
   rm -rf "$TMP_DIR"
-  rm -rf "$REPO_ROOT/build" "$REPO_ROOT/src/md_blueprints.egg-info"
-  find "$REPO_ROOT/src/md_blueprints" -name __pycache__ -type d -prune -exec rm -rf {} +
 }
 trap cleanup EXIT
 
@@ -36,9 +34,11 @@ cd "$REPO_ROOT"
 export PYTHONDONTWRITEBYTECODE=1
 export PIP_CONSTRAINT="$REPO_ROOT/constraints/action.txt"
 
+# Build in a fresh source tree. Setuptools writes build/ and egg-info beside its inputs.
+"$PYTHON_BIN" "$SCRIPT_DIR/copy_smoke_source.py" "$REPO_ROOT" "$TMP_DIR/source"
 create_venv "${TMP_DIR}/build"
 "${TMP_DIR}/build/bin/python" -m pip install pip setuptools wheel build
-"${TMP_DIR}/build/bin/python" -m build --outdir "$DIST_DIR"
+"${TMP_DIR}/build/bin/python" -m build --outdir "$DIST_DIR" "$TMP_DIR/source"
 
 WHEEL="$(find "$DIST_DIR" -maxdepth 1 -name 'md_blueprints-*.whl' | sort | tail -n 1)"
 SDIST="$(find "$DIST_DIR" -maxdepth 1 -name 'md_blueprints-*.tar.gz' | sort | tail -n 1)"

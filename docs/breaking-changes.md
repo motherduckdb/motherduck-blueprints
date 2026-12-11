@@ -10,6 +10,17 @@ This page lists every backward-incompatible change in MotherDuck Blueprints, new
 
 Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, **Find**, **Fix**, and **Implemented in**.
 
+## v0.12.0
+
+### development-audit-python-version
+
+- **Changed in:** v0.12.0
+- **What changed:** On Python 3.10 the optional `dev` extra no longer installs `pip-audit`. The auditor's file cache depends on `filelock`, whose patched versions require Python 3.11 or newer. CLI and deployment requirements are unchanged.
+- **Symptom:** A Python 3.10 development environment reports `No module named pip_audit` when you run a dependency audit.
+- **Find:** Check `python --version` in the environment where you run the audit.
+- **Fix:** Install the `dev` extra in a Python 3.11 or newer environment for audits. Python 3.10 can still run the test suite.
+- **Implemented in:** The `dev` extra in the package metadata.
+
 ## v0.11.4
 
 Generated repositories pick up this change with `make upgrade VERSION=0.11.4`. Merging the upgrade redeploys every package, so existing Dives are deployed with their mounts.

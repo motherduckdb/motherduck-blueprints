@@ -39,7 +39,9 @@ dev = [
   "duckdb>=1.4,!=2.0.0,<2.0.2",
   "pytz>=2026.3.post1",
   "mypy>=1.10",
-  "pip-audit>=2.10",
+  # pip-audit's cache needs a patched filelock, which requires Python 3.11.
+  "pip-audit>=2.10; python_version >= '3.11'",
+  "filelock>=4.3.0; python_version >= '3.11'",
   "pytest>=8.0",
   "ruff>=0.16",
   "types-PyYAML>=6.0",

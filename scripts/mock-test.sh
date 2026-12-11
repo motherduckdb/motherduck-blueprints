@@ -8,16 +8,21 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 TMP_DIR="$(mktemp -d)"
 # The fake MotherDuck runtime (duckdb module, CLI, and network guard) is shared with the e2e tests.
-FAKE_MOTHERDUCK="${REPO_ROOT}/tests/fixtures/fake_motherduck"
+SOURCE="${TMP_DIR}/repo"
+FAKE_MOTHERDUCK="${SOURCE}/tests/fixtures/fake_motherduck"
 
 cleanup() {
   rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT
 
+python3 "$SCRIPT_DIR/copy_smoke_source.py" "$REPO_ROOT" "$SOURCE"
+# Reuse the CLI from make mock-test. An input copied later than that binary
+# must not trigger an install into the scratch repository.
+CLI="$(command -v md-blueprints)"
 export MD_BLUEPRINTS_SQL_BACKEND=motherduck
 export PATH="${FAKE_MOTHERDUCK}:${PATH}"
-export PYTHONPATH="${FAKE_MOTHERDUCK}${PYTHONPATH:+:${PYTHONPATH}}"
+export PYTHONPATH="${FAKE_MOTHERDUCK}:${SOURCE}/src${PYTHONPATH:+:${PYTHONPATH}}"
 export MOCK_DUCKDB_STATE_DIR="$TMP_DIR"
 export SHARE_RESOLVE_ATTEMPTS=1
 export SHARE_RESOLVE_SLEEP_SECONDS=0
@@ -27,7 +32,7 @@ export MOTHERDUCK_TOKEN=mock-token
 export TARGET_MD_TOKEN=target-mock-token
 export PYTHONDONTWRITEBYTECODE=1
 
-cd "$REPO_ROOT"
+cd "$SOURCE"
 
 echo "==> Parsing workflow YAML"
 python3 - <<'PY'
@@ -58,7 +63,7 @@ md-blueprints --version
 grep -q "Deprecation: tools/md_blueprints" "${TMP_DIR}/wrapper.err"
 
 echo "==> Validating root and fixture manifests"
-make validate
+make -o "$CLI" CLI="$CLI" validate
 md-blueprints validate --root tests/fixtures/simple
 md-blueprints validate --root tests/fixtures/medium
 md-blueprints validate --root tests/fixtures/complex
@@ -70,13 +75,7 @@ grep -q "must include branch slug" "${TMP_DIR}/invalid.out"
 
 echo "==> Rejecting invalid schema fields"
 INVALID_SCHEMA_ROOT="${TMP_DIR}/invalid-schema"
-rsync -a \
-  --exclude .git \
-  --exclude .venv \
-  --exclude .dive-preview/.env \
-  --exclude .dive-preview/dist \
-  --exclude .dive-preview/node_modules \
-  "$REPO_ROOT/" "$INVALID_SCHEMA_ROOT/"
+cp -R "$SOURCE" "$INVALID_SCHEMA_ROOT"
 python3 - "$INVALID_SCHEMA_ROOT/dives/wikipedia-pageviews/blueprint.yml" <<'PY'
 from pathlib import Path
 import sys
@@ -95,13 +94,9 @@ grep -q "Unknown field 'unexpectedField'" "${TMP_DIR}/invalid-schema.out"
 
 echo "==> Smoke testing blueprint template scaffold"
 SCAFFOLD_ROOT="${TMP_DIR}/scaffold"
-rsync -a \
-  --exclude .git \
-  --exclude .venv \
-  --exclude .dive-preview/node_modules \
-  "$REPO_ROOT/" "$SCAFFOLD_ROOT/"
-make -C "$SCAFFOLD_ROOT" new-project NAME=smoke-template
-make -C "$SCAFFOLD_ROOT" validate
+cp -R "$SOURCE" "$SCAFFOLD_ROOT"
+make -C "$SCAFFOLD_ROOT" -o "$CLI" CLI="$CLI" new-project NAME=smoke-template
+make -C "$SCAFFOLD_ROOT" -o "$CLI" CLI="$CLI" validate
 md-blueprints render --root "$SCAFFOLD_ROOT" --target preview --branch feature/template --blueprints smoke-template > "${TMP_DIR}/scaffold-render.out"
 grep -q "smoke_template_preview_feature_template" "${TMP_DIR}/scaffold-render.out"
 grep -q '"scheduleCron": ""' "${TMP_DIR}/scaffold-render.out"
@@ -187,7 +182,7 @@ grep -q "#### Wikipedia Pageviews" "${TMP_DIR}/preview.out"
 grep -q "wikipedia-pageviews:feature/mock-test (Preview)" "${TMP_DIR}/preview.out"
 grep -q "wikipedia_pageviews_preview_feature_mock_test" "${TMP_DIR}/preview.out"
 grep -q "Wikipedia Pageviews:feature/mock-test (Preview)" "${TMP_DIR}/preview.out"
-head -n 1 "${TMP_DIR}/preview.out" | grep -qxF "**Selected:** \`wikipedia-pageviews\` · **Added by the dependency graph:** \`wikipedia-pageviews-ingest\`"
+grep -qxF "**Selected:** \`wikipedia-pageviews\` · **Added by the dependency graph:** \`wikipedia-pageviews-ingest\`" < <(head -n 1 "${TMP_DIR}/preview.out")
 grep -q "^<summary>Verified [0-9]* resources across 2 blueprints</summary>$" "${TMP_DIR}/preview.out"
 
 echo "==> Mock updating unscheduled preview blueprint"
@@ -242,17 +237,11 @@ MD_BLUEPRINTS_LATEST_VERSION="$(md-blueprints --version)" md-blueprints check-up
 grep -q "latest md-blueprints" "${TMP_DIR}/updates.out"
 
 echo "==> Verifying no Python bytecode artifacts"
-find src tests -name __pycache__ -type d -prune -exec rm -rf {} +
-PY_ARTIFACT="$(find . \
-  -path ./.venv -prune -o \
-  -path './src/*.egg-info' -prune -o \
+# This copy started without bytecode, so a hit belongs to this run.
+PY_ARTIFACT="$(find "$SOURCE" "$SCAFFOLD_ROOT" "$INVALID_SCHEMA_ROOT" \
   \( -name __pycache__ -o -name '*.pyc' \) -print -quit)"
 if [ -n "$PY_ARTIFACT" ]; then
-  echo "Generated Python bytecode artifacts found" >&2
-  find . \
-    -path ./.venv -prune -o \
-    -path './src/*.egg-info' -prune -o \
-    \( -name __pycache__ -o -name '*.pyc' \) -print >&2
+  echo "Generated Python bytecode artifact found: $PY_ARTIFACT" >&2
   exit 1
 fi
 

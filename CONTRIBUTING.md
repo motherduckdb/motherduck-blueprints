@@ -20,6 +20,10 @@ make example-smoke
 make journey-smoke
 ```
 
+Use Python 3.11 or newer for `python -m pip_audit --skip-editable`. The development extra on Python 3.10 supports the test suite and omits the auditor because its patched cache dependency needs Python 3.11.
+
+The smoke scripts copy working sources, including uncommitted changes, into temporary directories. Keep local-only files out of these copies through `scripts/copy_smoke_source.py`. Only a requested distribution output directory should receive build artifacts.
+
 If your change touches a blueprint with a Dive, also run:
 
 ```bash
