@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -192,6 +193,14 @@ def test_input_metadata_uses_target_rendered_producer_output(tmp_path: Path) -> 
         "output": "data",
     }
     assert consumer.description == "Reads data_preview_feature_contracts"
+
+
+def test_named_render_only_renders_dependency_closure(tmp_path: Path) -> None:
+    project = write_fan_out_project(tmp_path)
+    with patch.object(project, "_render_blueprint", wraps=project._render_blueprint) as render:
+        rendered = project.render_all("prod", names=["report"])
+    assert [blueprint.name for blueprint in rendered] == ["report"]
+    assert [call.args[0].name for call in render.call_args_list] == ["ingest", "lookup", "enriched", "report"]
 
 
 def test_duplicate_dive_required_resource_alias_is_rejected(tmp_path: Path) -> None:

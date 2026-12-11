@@ -460,8 +460,8 @@ def _validate(options: argparse.Namespace) -> None:
             f"warning: --branch only scopes preview resources and is ignored for target {options.target!r}",
             file=sys.stderr,
         )
-    project.validate(targets=targets, branch=options.branch)
-    for warning in validation_warnings(project):
+    rendered = project.validated_targets(targets, branch=options.branch, allow_placeholder=True)
+    for warning in validation_warnings(project, rendered):
         print(f"warning: {warning}", file=sys.stderr)
     print(f"Validation passed for {len(project.all_blueprint_names())} blueprint(s).")
 
@@ -469,10 +469,9 @@ def _validate(options: argparse.Namespace) -> None:
 def _render(options: argparse.Namespace) -> None:
     project, names = _project(options)
     target = _resolve_target(options, "prod")
-    project.validate(targets=[target], branch=options.branch)
-    expanded_names = project.deployment_blueprint_names(target, names)
-    rendered = project.render_all(target, branch=options.branch, names=expanded_names)
-    print(json.dumps([blueprint.to_dict() for blueprint in rendered], indent=2))
+    rendered = project.validated_targets([target], branch=options.branch)[target]
+    selected = set(project.deployment_blueprint_names(target, names))
+    print(json.dumps([bp.to_dict() for bp in rendered if bp.name in selected], indent=2))
 
 
 def _dive_source(options: argparse.Namespace) -> None:
@@ -487,9 +486,8 @@ def _dive_source(options: argparse.Namespace) -> None:
             f"Packages with a Dive: {', '.join(sorted(with_dives)) or 'none'}"
         )
     project, _ = _project(options)
-    project.validate(targets=["prod"])
-    rendered = project.render_all("prod", names=names)
-    dives = rendered[0].dives
+    rendered = project.validated_targets(["prod"])["prod"]
+    dives = next(bp.dives for bp in rendered if bp.name == names[0])
     if options.dive:
         if options.dive not in dives:
             raise ValidationError(
@@ -499,7 +497,7 @@ def _dive_source(options: argparse.Namespace) -> None:
     elif len(dives) == 1:
         selected_dive = next(iter(dives.values()))
     elif not dives:
-        with_dives = [blueprint.name for blueprint in project.render_all("prod") if blueprint.dives]
+        with_dives = [blueprint.name for blueprint in rendered if blueprint.dives]
         raise ValidationError(
             f"Blueprint {names[0]!r} does not declare a Dive. "
             f"Packages with a Dive: {', '.join(with_dives) or 'none'}"

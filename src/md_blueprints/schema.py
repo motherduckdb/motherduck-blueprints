@@ -55,12 +55,12 @@ def breaking_change(entry: str) -> str:
     return f" This check is new; see docs/breaking-changes.md#{entry}."
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
-    """Reject duplicate mapping keys; PyYAML otherwise keeps the last value and drops the rest silently."""
+class _UniqueKeys(yaml.constructor.SafeConstructor):
+    """Check user-written keys before PyYAML expands merges, with either safe loader."""
 
-    def __init__(self, stream: object) -> None:
-        super().__init__(stream)  # type: ignore[arg-type]
+    def construct_document(self, node: yaml.Node) -> object:
         self._checked: set[int] = set()
+        return super().construct_document(node)
 
     def flatten_mapping(self, node: yaml.MappingNode) -> None:
         # PyYAML calls this before it constructs a mapping and before it copies the keys of a ``<<`` merge
@@ -87,9 +87,24 @@ class _UniqueKeyLoader(yaml.SafeLoader):
         super().flatten_mapping(node)
 
 
+class _UniqueKeyLoader(_UniqueKeys, yaml.SafeLoader):
+    pass
+
+
+if hasattr(yaml, "CSafeLoader"):
+    class _FastUniqueKeyLoader(_UniqueKeys, yaml.CSafeLoader):
+        pass
+
+
 def load_yaml(path: Path) -> object:
     try:
         with path.open("r", encoding="utf-8") as handle:
+            if hasattr(yaml, "CSafeLoader"):
+                try:
+                    return yaml.load(handle, Loader=_FastUniqueKeyLoader) or {}
+                except yaml.YAMLError:
+                    # Preserve the Python parser's syntax compatibility, error locations and hints.
+                    handle.seek(0)
             return yaml.load(handle, Loader=_UniqueKeyLoader) or {}
     except yaml.YAMLError as exc:
         hint = breaking_change("duplicate-yaml-keys") if "duplicate key" in str(exc) else ""

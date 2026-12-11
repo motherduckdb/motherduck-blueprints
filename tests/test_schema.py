@@ -328,3 +328,26 @@ def test_jinja_style_braces_report_the_template_syntax_instead_of_a_traceback(tm
     path.write_text("name: {{ branch }}\n")
     with pytest.raises(ValidationError, match=r"unhashable key(.|\n)*written \$\{name\}, not \{\{ name \}\}"):
         load_yaml(path)
+
+
+@pytest.mark.parametrize("pure_python", [False, True])
+def test_manifest_loaders_keep_safe_construction_and_source_diagnostics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pure_python: bool,
+) -> None:
+    import yaml
+
+    from md_blueprints.schema import load_yaml
+
+    if pure_python:
+        monkeypatch.delattr(yaml, "CSafeLoader", raising=False)
+    path = tmp_path / "blueprint.yml"
+    path.write_text("base: &base {a: 1}\nchild: {<<: *base, a: 2}\n", encoding="utf-8")
+    assert load_yaml(path) == {"base": {"a": 1}, "child": {"a": 2}}
+    path.write_text("key: a\nkey: b\n", encoding="utf-8")
+    with pytest.raises(ValidationError) as error:
+        load_yaml(path)
+    assert "duplicate key 'key'" in str(error.value)
+    assert "line 2, column 1" in str(error.value) and "#duplicate-yaml-keys" in str(error.value)
+    path.write_text("value: !!python/tuple [1, 2]\n", encoding="utf-8")
+    with pytest.raises(ValidationError, match="could not determine a constructor"):
+        load_yaml(path)

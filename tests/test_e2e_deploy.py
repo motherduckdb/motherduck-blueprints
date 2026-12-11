@@ -796,3 +796,18 @@ def test_guide_grants_fail_before_any_writes_and_verify_after_deploy(starter: Pa
 def test_guide_organization_access_is_only_declared_in_access(starter: Path, md_cli: Cli) -> None:
     write_guide(starter, "runbook", {"title": "Runbook", "grants": {"organization": True}})
     assert "Unknown field 'organization'" in md_cli.fails("validate", "--root", str(starter)).stderr
+
+
+def test_plan_resolves_a_shared_input_once_and_deploy_refreshes_it(starter: Path, md_cli: Cli) -> None:
+    fake = md_cli.fake
+
+    def lookups() -> list[str]:
+        return [q for q in fake.queries() if q.startswith("SELECT url FROM MD_LIST_DATABASE_SHARES()")]
+
+    # The producer and consumer see the same missing share during preflight.
+    md_cli.ok("plan", "--root", str(starter), MOCK_SHARE_MISSING="true")
+    assert len(lookups()) == 1
+    fake.clear_log()
+    md_cli.ok("deploy", "--root", str(starter))
+    # One preflight lookup, two live deploy reads (publish and mount), one fresh postcheck.
+    assert len(lookups()) == 4
