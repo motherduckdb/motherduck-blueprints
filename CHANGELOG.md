@@ -6,6 +6,10 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+- The project and template READMEs now walk through the first local checks, preview permissions and production rollout. [Upgrading to 0.12.0](docs/tooling-and-schema-versioning.md#upgrade-to-0120) explains what changes automatically, what to review and how to refresh local project files. Each optional example has its own setup and checks.
+- Use `make list` in a new project or `.venv/bin/md-blueprints list --json` in an upgraded one to see manifest paths, resource keys and direct dependencies offline. The inventory includes disabled resources.
+- **Breaking:** [Smoke builds exclude preview credentials](docs/breaking-changes.md#preview-build-without-credentials). Refresh the preview support files after upgrading. Use `make preview` to view live data.
+
 - **Breaking:** [Verification checks managed access](docs/breaking-changes.md#verify-managed-access). `verify` and the deploy postcheck now fail when declared Flight, Dive, Guide or share grants, Guide organization access, or a managed share filter differ from live state or cannot be checked. Failed postchecks no longer say that nothing changed.
 - `validate` and `doctor` warn when the readers declared for a Dive lack matching grants on a restricted share in the repository. The warning identifies the target and mount and never changes access.
 

@@ -8,7 +8,7 @@ branding:
 
 inputs:
   command:
-    description: CLI command to run, such as guides, validate, verify, import, plan, deploy, cleanup, doctor, or upgrade.
+    description: CLI command to run, such as list, guides, validate, verify, import, plan, deploy, cleanup, doctor, or upgrade.
     required: false
     default: validate
   target:

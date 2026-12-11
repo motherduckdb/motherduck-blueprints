@@ -12,6 +12,15 @@ Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, *
 
 ## v0.12.0
 
+### preview-build-without-credentials
+
+- **Changed in:** v0.12.0
+- **What changed:** The generated Dive preview exposes `VITE_*` environment variables only to the development server. A smoke build checks that the Dive compiles and excludes those values from static output.
+- **Symptom:** Opening a static build no longer starts a live session, even with `VITE_MOTHERDUCK_TOKEN` set during the build.
+- **Find:** Check whether a local workflow serves or distributes `.dive-preview/dist/`. Treat earlier builds made with credentials as sensitive. If a build was shared, revoke any exposed token.
+- **Fix:** After upgrading, review `.venv/bin/md-blueprints sync-preview`, then apply with `--write`. Run `make preview NAME=<package>` for local development. Use the deployed Dive for sharing.
+- **Implemented in:** `.dive-preview/vite.config.ts`.
+
 ### verify-managed-access
 
 - **Changed in:** v0.12.0

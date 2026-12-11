@@ -29,6 +29,7 @@ COMMANDS: dict[str, str] = {
     "install-cli": "Install the MotherDuck CLI version tested with this release",
     "new": "Scaffold a Flight, Dive, Guide, role, or project package",
     "import": "Discover existing Flights, Dives, and Guides (writes only with --write)",
+    "list": "Show local packages, manifest paths, declared resources and dependencies",
     "validate": "Validate all packages without contacting MotherDuck",
     "verify": "Check live resources against the rendered manifests (read-only)",
     "render": "Print rendered package manifests as JSON",
@@ -47,13 +48,14 @@ COMMANDS: dict[str, str] = {
 # Order and grouping of the commands in `md-blueprints --help`.
 COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Create packages", ("init", "new", "import", "guides")),
-    ("Check locally, without contacting MotherDuck", ("validate", "render", "changed", "dive-source")),
+    ("Check locally, without contacting MotherDuck", ("list", "validate", "render", "changed", "dive-source")),
     ("Read or change MotherDuck (needs the target's token)", ("plan", "deploy", "verify", "cleanup")),
     ("Maintain the repository", ("doctor", "check-updates", "upgrade", "sync-preview", "migrate", "install-cli")),
 )
 
 HELP_EXAMPLES = """\
 Typical workflow:
+  md-blueprints list                                   find packages and their dependencies
   md-blueprints new project revenue                    scaffold a Flight, share, and Dive
   md-blueprints validate                               check every package offline
   md-blueprints plan --branch my-change                preview what a pull request would deploy
@@ -190,6 +192,10 @@ def build_parser() -> _Parser:
     sub.add_argument("--dry-run", action="store_true", help="Report only, even when --write is passed")
     sub.add_argument("--snapshot", metavar="PATH", help="Read resources from a local JSON snapshot instead of MotherDuck")
 
+    sub = command("list")
+    _root(sub)
+    _json(sub, "Print package names, paths, resource keys and direct dependencies as JSON")
+
     sub = command("validate")
     _root(sub)
     _target(sub, "every target")
@@ -280,6 +286,9 @@ def _hoist_command(argv: list[str]) -> list[str]:
     if not argv or not argv[0].startswith("-") or argv[0] in {"--version", "-h", "--help"}:
         return argv
     for index, token in enumerate(argv):
+        # A repository or branch can itself be named after a command (e.g. --root list).
+        if index and argv[index - 1] in {"--root", "--branch", "--blueprints", "--base", "--head"}:
+            continue
         if token in COMMANDS:
             return [token, *argv[:index], *argv[index + 1:]]
     return argv
@@ -452,6 +461,33 @@ def _project(options: argparse.Namespace) -> tuple[Project, list[str] | None]:
     return project, names
 
 
+def _list_packages(options: argparse.Namespace) -> None:
+    """Describe declarations without rendering config or reading a live account."""
+    project = Project(options.root)
+    packages = {bp.name: bp for bp in project.blueprints}
+    rows = []
+    for name in project.all_blueprint_names():
+        blueprint = packages[name]
+        groups = blueprint.raw["resources"]
+        assert isinstance(groups, dict)
+        resources = sorted(
+            f"{group}.{key}" for group, values in groups.items() if isinstance(values, dict) for key in values
+        )
+        manifest = blueprint.path.relative_to(project.root).as_posix()
+        dependencies = sorted(project.dependencies[name])
+        if options.json:
+            rows.append({"name": name, "manifest": manifest, "resources": resources, "depends_on": dependencies})
+        else:
+            print(f"{name}  {manifest}")
+            print(f"  Declares: {', '.join(resources) or 'no resources'}")
+            if dependencies:
+                print(f"  Depends on: {', '.join(dependencies)}")
+    if options.json:
+        print(json.dumps(rows, indent=2))
+    elif not packages:
+        print("No packages found. Check include in motherduck.yml or run make new-project revenue.")
+
+
 def _validate(options: argparse.Namespace) -> None:
     project, _ = _project(options)
     targets = [options.target] if options.target else project.target_names()
@@ -581,6 +617,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], None]] = {
     "install-cli": _install_cli,
     "new": _new,
     "import": _import,
+    "list": _list_packages,
     "validate": _validate,
     "verify": _verify,
     "render": _render,

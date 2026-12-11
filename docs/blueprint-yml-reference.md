@@ -23,7 +23,16 @@ resources:
       requiredResources:
         - input: pageviews
           alias: wikipedia_pageviews
+      grants:
+        organization: true
+      targets:
+        preview:
+          title: Wikipedia Pageviews:${target.branch} (Preview)
+          grants:
+            organization: false
 ```
+
+This example replaces the starter Dive manifest and requires its existing source and producer. It shares the production dashboard with your organization. The preview title follows the branch and the preview grants no new organization access.
 
 Required top-level fields are `schemaVersion`, `name`, `title`, and `resources`. Optional fields are `description`, `variables`, `targets`, `inputs`, and `outputs`. A top-level `targets.<target>` entry accepts only `variables`; any other field fails validation.
 

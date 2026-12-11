@@ -1,118 +1,120 @@
-# Tooling and Schema Versioning
+# Upgrade MotherDuck Blueprints
 
-MotherDuck Blueprints has two distribution surfaces:
+A project created from the template pins a version in its Makefile and GitHub workflows. New releases leave your repository unchanged until you update those pins. If you use the floating `@v0` reference, workflow changes arrive automatically. Check the version in your Makefile separately.
 
-- The template repository gives customer repos a working layout, examples, docs, and customer-facing GitHub workflows.
-- Versioned tags in this repository provide both the `md-blueprints` CLI source and the composite action used for schema validation, rendering, planning, deployment, cleanup, update checks, and migrations.
+## Upgrade to 0.12.0
 
-Customers should upgrade the exact CLI, reusable workflow, and any direct action pins together. They should not need to re-copy this template just to receive validator or deployer fixes.
+**Start on a branch in your generated project.** Read the [release notes](https://github.com/motherduckdb/motherduck-blueprints/releases/tag/v0.12.0) and the [compatibility entries](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.12.0/docs/breaking-changes.md#v0120) newer than your current version. The copy of these docs in an older project can be out of date.
+
+| Who is affected | What to do |
+| --- | --- |
+| Everyone upgrading from 0.11.4 | Keep `schemaVersion: 1`. No package rewrite is required. Review [stricter verification](breaking-changes.md#verify-managed-access). A deployment can now fail if the identity cannot read a managed grant or if the live settings still differ after a write. |
+| Projects with Dives | [Refresh the local preview](#refresh-the-local-preview) to pick up the [build change](breaking-changes.md#preview-build-without-credentials). Use the dev server to open a live dashboard. |
+| Projects using the native CLI for export or live commands | Run `make install-deploy` after updating the pins. This installs the tested MotherDuck CLI, `v2.0.1-2026-12-238`. |
+| Teams publishing Guides | Keep existing `access` settings. They control organization access. Omitting `grants` preserves named readers. [Add user or role grants](blueprint-yml-reference.md#guides) only if you want to manage them here. |
+| Tooling contributors using Python 3.10 | [Run the dependency audit on Python 3.11+](breaking-changes.md#development-audit-python-version). The CLI and deployment runtime still support 3.10. |
+
+### 1. Inspect the proposed changes
+
+Run the following from the root of your project. The first command shows the current pin. The second prepares that CLI locally. The third prints a diff without editing the pins.
+
+```bash
+grep '^CLI_VERSION' Makefile
+make cli
+.venv/bin/md-blueprints upgrade --to 0.12.0
+```
+
+Check the proposed workflow changes, including any new forwarding of `MOTHERDUCK_TOKEN`. **Changing the generated deploy workflow selects every package** for the PR preview and the push to `main`. Review schedules, `runOnDeploy`, grants and live data references before opening the PR. With staging, the push deploys staging and a published release promotes production.
+
+### 2. Update the pins and check the project
+
+```bash
+make upgrade VERSION=0.12.0
+make validate
+make doctor
+.venv/bin/md-blueprints list
+git diff -- Makefile .github/workflows
+```
+
+`make upgrade` writes the pins. The next `make validate` installs the new CLI. Look for `tooling pins: aligned at 0.12.0` in the Doctor report and review any warnings. The CLI's `list` command works even when an older Makefile has no `make list` shortcut.
+
+If your project predates `make upgrade`, update `CLI_VERSION` and every Blueprints `uses:` reference to the same published version, preserving custom workflow settings. [Compare your files](#compare-template-files) before adding newer targets.
+
+### Refresh the local preview
+
+Skip this step if you have no `.dive-preview/` directory. First inspect which support files differ.
+
+```bash
+.venv/bin/md-blueprints sync-preview
+```
+
+Save any custom changes before applying the refresh. This replaces the listed support files, including build configuration and dependency pins. It preserves your local `.env` and your Dive source. Run the following, substituting an existing Dive package name if you removed Wikipedia.
+
+```bash
+.venv/bin/md-blueprints sync-preview --write
+make preview-smoke wikipedia-pageviews
+git diff -- .dive-preview
+```
+
+Newer Makefiles also provide `make sync-preview`, which **writes** immediately. Never publish the smoke build. Use `make preview wikipedia-pageviews` for a [live local dashboard](setup-your-repository.md#work-locally-optional).
+
+### Compare template files
+
+The upgrade preserves your README, agent instructions, examples, editor schemas, workflow triggers and custom Makefile targets. It does not add new workflows. To review upstream changes, generate a clean copy with the updated CLI **outside your project**.
+
+```bash
+fresh="$(mktemp -d)"
+.venv/bin/md-blueprints init "$fresh"
+git diff --no-index -- Makefile "$fresh/Makefile"
+git diff --no-index -- schemas "$fresh/schemas"
+```
+
+Each `git diff --no-index` exits with status 1 when files differ. Compare `README.md`, `AGENTS.md`, `docs/`, `examples/` and `.github/workflows/` the same way. Bring across what you need, such as the `list` target or the editor schema for Guide grants. Keep local changes, account identities and deployed resource names intact. A change to `schemas/` also selects every package.
+
+### 3. Review the rollout
+
+Run `make validate` again after integrating changes. Review `git status` and `git diff`, then open a PR. Inspect the preview plan and verification in **Deploy Blueprints**. After merging, check the push run for the same commit. A failed postcheck leaves applied changes in place. [Inspect the live plan](github-action.md#checks-before-and-after-deployment) before retrying.
 
 ## CLI and Action Pinning
 
-Generated repositories pin the Blueprints CLI version in the `Makefile` `CLI_VERSION` variable. `make setup` installs `md-blueprints` from the matching Git tag in this repository. The wheel and source distribution are attached to the GitHub Release. A PyPI project or publisher is not required to distribute the action or CLI.
-
-For export or live commands, install the supported native MotherDuck CLI:
-
-```bash
-make install-deploy
-```
-
-The native CLI bundles its DuckDB runtime. Its tested version is maintained inside the Blueprints package, so customers do not need another version pin. `motherduck upgrade` updates a local CLI independently. CI installs the version tested with its Blueprints release.
-
-Run `make upgrade` to update `CLI_VERSION` in `Makefile` and every Blueprints workflow or direct action reference to the same exact release. It also adds `secrets: MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}` to reusable deploy and cleanup callers that pass no secrets. Review the diff and open a pull request. Customer triggers, permissions, and other workflow settings are preserved. Before upgrading, read the entries newer than your current version in [breaking changes](breaking-changes.md).
-
-Customer workflows should pin an immutable release tag:
-
-```yaml
-- uses: motherduckdb/motherduck-blueprints@v0.12.0
-  with:
-    command: validate
-```
-
-The action installs Blueprints from the pinned action checkout. Import also installs the native MotherDuck CLI using the official checksum-verifying installer. Deployment, planning, verification, and cleanup install `md-blueprints[deploy]` and use the Python backend, avoiding a CLI process per SQL call. Validation needs neither a token nor the native CLI. Locally, `MD_BLUEPRINTS_SQL_BACKEND=duckdb` explicitly selects the Python backend after installing that extra.
+| Component | How it gets its version |
+| --- | --- |
+| Blueprints CLI | The generated Makefile installs `md-blueprints` from the exact Git tag in `CLI_VERSION` into `.venv/`. |
+| Reusable workflows and direct action calls | Each `uses:` entry pins a release such as `motherduckdb/motherduck-blueprints@v0.12.0`. The action installs its own dependencies. |
+| Native MotherDuck CLI | `make install-deploy` installs the version tested with the current Blueprints release. `motherduck upgrade` updates it independently. |
+| Local Dive preview | `sync-preview` copies support files from the installed Blueprints package. The lockfile keeps the preview aligned with the [Dive runtime](repository-reference.md#dives). |
 
 ## Customer Upgrade Loop
 
-Blueprints maintains third-party actions inside its reusable workflows. The template keeps Dependabot enabled for any customer-added GitHub Actions and the local preview's build tools. It ignores React, d3, lucide-react, and recharts, which stay at the versions production Dives load. Blueprints Doctor coordinates Blueprints upgrades because workflow and local CLI pins must move together.
-
-For local checks around a bump:
-
-```bash
-.venv/bin/md-blueprints doctor --check-updates
-.venv/bin/md-blueprints migrate --to latest
-make validate
-.venv/bin/md-blueprints sync-preview --write
-make preview-smoke <blueprint-name>
-```
-
-`make upgrade` changes pins only. `sync-preview` replaces the support files under `.dive-preview/` with the installed release's copies, so the local preview builds Dives against the same runtime API and library versions as MotherDuck. It never touches `.dive-preview/.env` or Dive sources. `doctor` reports when they differ. Repositories generated from v0.9.0 also have `make sync-preview`.
-
-The scheduled `Blueprints Doctor` workflow runs `doctor --check-updates` and opens or updates one tracking issue when a release is stale, action and CLI pins drift, or the project schema needs migration.
-
-Doctor also reports deployment-model drift. Repository-level `MOTHERDUCK_TOKEN` workflows are deprecated: generated workflows now select the GitHub Environment declared by each target and read that environment's `MOTHERDUCK_TOKEN`. Existing pre-1.0 workflows remain executable during the compatibility window, but the legacy secret model is scheduled for removal at the next major release.
+For the latest published release, run `.venv/bin/md-blueprints upgrade` to see the diff, then `make upgrade` to apply it. The scheduled **Blueprints Doctor** workflow opens or updates an issue when a new release is available, pins drift or a schema migration is required. `make doctor` runs offline and reports the state of the installed version.
 
 ## Existing customer workflows
 
-Existing expanded workflows and direct action calls continue to work. `make upgrade` updates their pins but does not replace customer-authored jobs.
-
-To adopt the shorter callers after a release includes them, generate a fresh template in a separate empty directory with that release's CLI. Compare its `.github/workflows/` files with yours. `make upgrade` does not add workflows that are new in a release, such as `prepare_guide_context.yaml`. `make doctor` lists any that are missing. Copy the callers while preserving any custom event filters, branch names, and permissions. Keep customized jobs as direct action workflows if they need extra steps. Review the migration in a pull request, confirm the preview and plan, then merge.
-
-Reusable workflow definitions are released from this tooling repository's `.github/workflows/reusable_*.yaml` files. Their internal action references must match the package release. New reusable definitions are available to customer callers only after that release is published.
+The upgrade updates Blueprints references in `.github/workflows/` and adds explicit token forwarding to standard deploy and cleanup callers that omit `secrets`. Existing secret blocks, custom jobs and triggers are preserved. Check any `secrets: inherit` warnings manually. See [reusable workflow configuration](github-action.md#customize-the-reusable-workflows).
 
 ## Schema Source of Truth
 
-Runtime validation uses the schemas packaged with the installed `md-blueprints` release. The `schemas/v*/` files in your repository are copies of the same schemas for editors, docs, and agents.
-
-Current constants:
-
-```python
-SUPPORTED_SCHEMA_VERSIONS = {1}
-LATEST_SCHEMA_VERSION = 1
-```
-
-If a project declares a schema version this CLI does not support, validation fails with a message that names the installed CLI version and tells the user whether to bump the action pin or run `migrate --to latest`.
-
-Unknown fields stay invalid, but the validator explains the two likely causes: typo, or field introduced in a newer `md-blueprints` release.
+The installed CLI validates against its packaged schemas. Files under `schemas/v1/` are editor copies. A Doctor message that a copy differs can be resolved by [comparing template files](#compare-template-files). If a new field is rejected, check for a spelling error or an older CLI before changing the schema.
 
 ## requiredCliVersion
 
-Root manifests may declare a minimum CLI requirement:
+To keep an older CLI from silently missing a feature your repository relies on, set a minimum version in `motherduck.yml`. For example, a project using named Guide grants can declare
 
 ```yaml
 schemaVersion: 1
-requiredCliVersion: ">=0.4.3"
+requiredCliVersion: ">=0.12.0"
 ```
 
-Validation checks this before schema details and fails with a direct pin-bump message when the installed CLI is too old. Use this for behavioral requirements that cannot be expressed as schema shape alone.
+This checks the installed version. It does not install a different CLI.
 
 ## Schema Change Policy
 
-| action / CLI | schemaVersions supported | upgrade path |
-| --- | --- | --- |
-| v0.x | 1 | Current pre-1.0 contract |
-| v1.x | 1 | First stable customer contract |
-| v2.x | 1 deprecated, removed in v3; 2 current | Run `doctor` and `migrate --to latest` before bumping |
-
-Minor releases are additive. Add optional fields to the latest packaged schema, keep existing `schemaVersion: 1` manifests valid, and document the field version so old-CLI errors are actionable.
-
-Major releases can introduce a new `schemaVersion`. Keep the previous version supported for a deprecation window, warn in `doctor`, and remove only in the next major.
+The current release supports schema version 1. Optional fields can be added without changing that number. Check [breaking changes](breaking-changes.md) for behavior changes even when the schema stays the same.
 
 ## Migrations
 
-`md-blueprints migrate` is dry-run by default and writes only with `--write`.
-
-The internal migration contract is:
-
-```python
-MIGRATIONS: dict[tuple[int, int], Callable[[dict[str, object]], dict[str, object]]] = {}
-```
-
-Each migration is a pure document transform. The command loads `motherduck.yml` and included `blueprint.yml` files, applies the migration path, validates every migrated document against the target schema, and emits a unified diff. With `--write`, files are written only after every document passes validation. Includes stay within the repository, overlapping matches are deduplicated, and every document must declare an integer `schemaVersion`. File writes are sequential; an operating-system write failure can still leave a partial migration.
-
-For `schemaVersion: 1`, `md-blueprints migrate --to latest` prints that no migration is needed.
+`make migrate` previews schema changes. The underlying `md-blueprints migrate --to latest` command prints a diff and only writes with `--write`. It validates all proposed documents before writing sequentially. An operating system error during writes can leave a partial update, so review the diff on a branch. Version 1 projects need no schema migration for 0.12.0.
 
 ## Update tooling together
 
-Run `make upgrade` in a generated repository to update `CLI_VERSION` and every MotherDuck Blueprints action pin to the latest stable release. The command prints a diff for review and leaves source code, workflow settings, and other actions intact. Run `make validate` afterward and submit the diff through a pull request.
-
-Use `make upgrade VERSION=X.Y.Z` for a specific release. For a read-only preview, run `.venv/bin/md-blueprints upgrade --to X.Y.Z`; add `--write` to apply it. This updates version pins, and adds the `MOTHERDUCK_TOKEN` secret to reusable deploy and cleanup callers that pass none. It does not change manifests or other workflow structure; check the linked release notes for any migration steps.
+Use the [upgrade checklist](#upgrade-to-0120) to keep CLI, workflow and action pins aligned. Inspect the release diff before changing the project.

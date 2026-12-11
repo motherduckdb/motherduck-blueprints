@@ -159,34 +159,44 @@ The template's names are conventions, not requirements:
 
 ## Local Commands
 
-```bash
-make setup
-make validate
-make new-flight events-ingest
-make new-dive events-dashboard INPUT=events-ingest.data
-make new-guide analytics-guide
-make guides
-make init-guides
-make update-guides
-make new-role analytics-team
-make new-project revenue-overview
-make preview wikipedia-pageviews
-make preview-smoke wikipedia-pageviews
-make render-preview wikipedia-pageviews
-make sync-preview
+Run these in a project generated from the template. `make help` lists the available targets. The first command that needs the CLI installs it in `.venv/`. Run `.venv/bin/md-blueprints --help` for direct commands.
 
-make plan                                     # production, every package
-make plan BRANCH=feature/local NAME=wikipedia-pageviews
-make verify
-.venv/bin/md-blueprints cleanup --dry-run --target preview --branch feature/local
-make doctor
+### List packages
+
+`make list` shows each discovered package in dependency order. In older projects without the shortcut, use `.venv/bin/md-blueprints list` after [upgrading the CLI](tooling-and-schema-versioning.md#upgrade-to-0120).
+
+```text
+wikipedia-pageviews-ingest  flights/wikipedia-pageviews-ingest/blueprint.yml
+  Declares: flights.pageviews_loader, shares.pageviews
+wikipedia-pageviews  dives/wikipedia-pageviews/blueprint.yml
+  Declares: dives.pageviews
+  Depends on: wikipedia-pageviews-ingest
 ```
 
-`make help` lists the targets by task, and `.venv/bin/md-blueprints --help` lists the CLI commands the same way. `make plan` and `make verify` read MotherDuck without changing it and need the target's `MOTHERDUCK_TOKEN` in the environment; supply it through a secret manager. Both accept `TARGET=<target>`, `BRANCH=<branch>` for a preview, and `NAME=<package>`. `make validate`, `make render-preview`, and `make preview-smoke` never contact MotherDuck.
+For scripts and agents, use `.venv/bin/md-blueprints list --json`. Each item has `name`, a repository-relative `manifest` path, `resources` as group and key pairs, and `depends_on` as direct upstream package names. The list includes disabled resources and dependencies declared in target overrides. It reads local manifests without rendering configuration values or contacting MotherDuck. Check `render` for target-specific settings and `plan` for live IDs.
+
+### Choose a command
+
+| Task | Example | Effect |
+| --- | --- | --- |
+| Check all packages | `make validate` | Reads local files and checks every declared target. |
+| Inspect preview settings | `make render-preview wikipedia-pageviews` | Prints JSON for `feature/local` including the upstream Flight. |
+| Diagnose the installed tooling | `make doctor` | Checks local schemas, pins and preview support files offline. |
+| Build a dashboard | `make preview-smoke wikipedia-pageviews` | Installs npm dependencies if needed and builds local output. |
+| Open a live local dashboard | `make preview wikipedia-pageviews` | Starts a local server with your token. Runs trusted Dive code against live data. |
+| Create a producer | `make new-flight events-ingest` | Writes a Flight package with a `data` output. |
+| Add a consumer | `make new-dive events-dashboard INPUT=events-ingest.data` | Writes a Dive that uses that output. |
+| Ship both together | `make new-project revenue` | Writes a project containing a Flight, share and Dive. |
+| Prepare a Guide or role | `make new-guide analytics-guide` or `make new-role analytics-team` | Writes a disabled package for review. |
+| Inspect a live preview plan | `make plan BRANCH=feature/local NAME=wikipedia-pageviews` | Reads MotherDuck using the preview identity. |
+| Verify production | `make verify NAME=wikipedia-pageviews` | Checks live state without writing. |
+| Review cleanup | `.venv/bin/md-blueprints cleanup --dry-run --target preview --branch feature/local` | Lists planned deletions. Omitting `--dry-run` deletes preview resources. |
+
+Use `make install-deploy` for native CLI access. Live plans and verification require the selected target's token through your secret manager. Both accept `TARGET=<target>`, `BRANCH=<branch>` for preview and `NAME=<package>`. See [authentication and CLI behavior](motherduck-cli.md#ci-and-compatibility).
 
 Omit `--blueprints` to select all packages; an explicitly empty selection is an error. `plan`, `deploy`, `verify`, and `render` use `prod` unless `--target` is given; `--branch` alone selects `preview`, and `--branch` with any other target is an error, so a branch name never reaches a stable target. `doctor` validates all declared targets, including rendered resources, and exits unsuccessfully if the manifest is missing or validation fails. Preview commands preserve the existing Dive entrypoint if source selection fails.
 
-Commands that take a name accept it as the second word or as `NAME=`, for example `make new-flight NAME=events-ingest`. Names are lowercase slugs that use `a-z`, `0-9`, and single hyphens between words, for example `events-ingest`. `make new-blueprint NAME` is deprecated: it still works as an alias for `make new-project NAME` and prints a notice. For a Dive backed by another repository, use `make new-dive NAME URL=md:_share/...`. If a package declares several Dives, pass `DIVE=<resource-key>` to preview commands.
+Scaffolding and local preview commands accept a name as the second word or as `NAME=`, for example `make new-flight NAME=events-ingest`. Names are lowercase slugs that use `a-z`, `0-9`, and single hyphens between words, for example `events-ingest`. `make new-blueprint NAME` is deprecated: it still works as an alias for `make new-project NAME` and prints a notice. For a Dive backed by another repository, use `make new-dive NAME URL=md:_share/...`. If a package declares several Dives, pass `DIVE=<resource-key>` to preview commands.
 
 `make guides` prints a read-only context brief for an agent to author Markdown Guides. Pass `DBT="/path/to/project"` to add dbt YAML documentation and relationship hints. `make init-guides` and `make update-guides` select the corresponding agent task, with the same discovery and no file writes. See [Guides as code](guides-as-code.md).
 

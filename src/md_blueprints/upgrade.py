@@ -182,10 +182,13 @@ def run_upgrade(root: Path, *, to_version: str = "latest", write: bool = False, 
     if write:
         for path, _, after in changed:
             path.write_text(after, encoding="utf-8")
-        print("\nUpdated tooling pins. Run make validate, review git diff, and open a pull request.")
+        print("\nUpdated tooling pins. Run make validate and make doctor, then review git diff.")
+        print("The README, docs, editor schemas and examples stay as they were. Compare with a fresh template if needed.")
         if (root / ".dive-preview").is_dir():
             # The next make command installs the new CLI, which carries the matching preview runtime.
-            print("Then run make sync-preview so the local Dive preview matches the new release.")
+            print("Review .venv/bin/md-blueprints sync-preview before using make sync-preview to replace support files.")
     else:
         print("\nDry run. Add --write to update the pins together.")
+    if any(path.name == "deploy_blueprints.yaml" for path, _, _ in changed):
+        print("The deploy workflow changed. With the default triggers, this selects every package for preview and merge.")
     print(f"Release notes: https://github.com/motherduckdb/motherduck-blueprints/releases/tag/v{version}")
