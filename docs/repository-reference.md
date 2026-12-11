@@ -194,6 +194,8 @@ Customer repositories include a manual **Prepare Guide context** workflow. It up
 
 `make validate` renders every declared target, validates contracts and uniqueness, checks Flight Python syntax and source boundaries, and validates Dive mounts and Guide references. `make plan` queries live state without mutations. A non-selected stable producer must already expose its declared share or planning fails before deployment.
 
+`make verify` checks live identities and dependencies, intended Dive status, declared Flight, Dive, Guide and share grants, Guide organization access and managed share filters. If it reports a mismatch, use `make plan` with the same target and branch to inspect what would change. See [verification after deployment](github-action.md#checks-before-and-after-deployment).
+
 ## Dives
 
 Preview Dives use `draft`. A Dive that omits `status` gets `draft` in preview; a Dive with another base `status` needs `targets.preview.status: draft`, or preview validation fails. Production manifests can declare `draft`, `ready`, `endorsed`, or `archived`; omitting `status` preserves the live value during content updates. Deployment plans show current and desired status, and endorsement requires an organization-admin identity.

@@ -6,6 +6,9 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+- **Breaking:** [Verification checks managed access](docs/breaking-changes.md#verify-managed-access). `verify` and the deploy postcheck now fail when declared Flight, Dive, Guide or share grants, Guide organization access, or a managed share filter differ from live state or cannot be checked. Failed postchecks no longer say that nothing changed.
+- `validate` and `doctor` warn when the readers declared for a Dive lack matching grants on a restricted share in the repository. The warning identifies the target and mount and never changes access.
+
 - Commands reuse rendered targets within a single validation pass. A named render resolves its upstream inputs without rebuilding unrelated packages. Plans look up each share URL once, and deployment and verification still read fresh values. When available, PyYAML's LibYAML parser speeds up manifest loading with the same safe constructor and duplicate-key checks.
 
 - Mock, scaffold and package smoke tests use isolated source copies. They leave local build outputs and Python caches in place and skip preview credentials, installed dependencies and generated files.

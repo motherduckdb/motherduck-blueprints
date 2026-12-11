@@ -811,3 +811,82 @@ def test_plan_resolves_a_shared_input_once_and_deploy_refreshes_it(starter: Path
     md_cli.ok("deploy", "--root", str(starter))
     # One preflight lookup, two live deploy reads (publish and mount), one fresh postcheck.
     assert len(lookups()) == 4
+
+
+def test_ignored_object_grants_fail_postcheck_and_read_only_verification(starter: Path, md_cli: Cli) -> None:
+    fake = md_cli.fake
+    fake.seed(ignore_object_grants=True)
+    flight_target(starter, "prod", grants={"organization": True})
+    args = ("--root", str(starter))
+    failed = md_cli.fails("deploy", *args)
+    assert "Deployment applied, but verification failed" in failed.stderr
+    assert "nothing was changed" not in failed.stderr
+    assert "wikipedia-pageviews-ingest.flight.pageviews_loader" in failed.stderr
+    assert "will grant run to: organization" in failed.stderr
+    assert "wikipedia-pageviews.dive.pageviews" in failed.stderr
+    assert "will grant read to: organization" in failed.stderr
+    assert "#verify-managed-access" in failed.stderr
+    fake.clear_log()
+    assert "#verify-managed-access" in md_cli.fails("verify", *args).stderr
+    assert fake.mutations() == []
+
+    fake.seed(ignore_object_grants=False)
+    md_cli.ok("deploy", *args)
+    dive_id = fake.ids("dives")["Wikipedia Pageviews"]
+    fake.seed(dive_grantees={dive_id: [["fake org", "organization"], ["other", "user"]]})
+    fake.clear_log()
+    md_cli.ok("verify", *args)
+    edit_yaml(starter / DASHBOARD, lambda data: data["resources"]["dives"]["pageviews"]["grants"].update(
+        mode="authoritative",
+    ))
+    assert "will revoke read from: user other" in md_cli.fails("verify", *args).stderr
+    fake.seed(failures={"md_list_dive_grantees": "permission denied"})
+    assert "could not list read grants" in md_cli.fails("verify", *args).stderr
+    assert fake.mutations() == []
+
+
+def test_verify_detects_guide_organization_access_and_share_policy_drift(starter: Path, md_cli: Cli) -> None:
+    fake = md_cli.fake
+    args = ("--root", str(starter))
+    write_guide(starter, "runbook", {"title": "Runbook", "deploy": True, "access": "organization"})
+    fake.seed(roles={"analysts": {}})
+    edit_yaml(starter / INGEST, lambda data: data["resources"]["shares"]["pageviews"].update(
+        includePattern=["reporting.*"], grants={"roles": ["analysts"]},
+    ))
+    md_cli.ok("deploy", *args)
+    guides = fake.state()["guides"]
+    guides[fake.ids("guides")["Runbook"]]["access"] = "user"
+    fake.seed(guides=guides, share_patterns={}, share_grantees={})
+    fake.clear_log()
+    failed = md_cli.fails("verify", *args)
+    assert "access is user, expected organization" in failed.stderr
+    assert "include pattern changes from unfiltered to [reporting.*]" in failed.stderr
+    assert "will grant: role analysts" in failed.stderr
+    assert "#verify-managed-access" in failed.stderr
+    assert fake.mutations() == []
+    md_cli.ok("deploy", *args)
+    md_cli.ok("verify", *args)
+
+
+def test_validate_and_doctor_flag_restricted_mount_grant_gaps_by_target(starter: Path, md_cli: Cli) -> None:
+    args = ("--root", str(starter))
+    edit_yaml(starter / DASHBOARD, lambda data: data["resources"]["dives"]["pageviews"]["targets"]["preview"].update(
+        grants={"roles": ["analysts"], "users": ["alex"], "organization": True},
+    ))
+    edit_yaml(starter / INGEST, lambda data: data["resources"]["shares"]["pageviews"]["targets"]["preview"].update(
+        grants={"roles": ["Analysts"]},
+    ))
+    for text in (
+        md_cli.ok("validate", *args).stderr,
+        md_cli.ok("doctor", "--offline", *args).stdout,
+    ):
+        assert "preview: wikipedia-pageviews.dives.pageviews grants read to user alex, the organization" in text
+        assert "restricted share 'wikipedia_pageviews_preview_feature_mock_test'" in text
+        assert "alias 'wikipedia_pageviews'" in text
+        assert "role analysts" not in text
+    assert "restricted share" not in md_cli.ok("validate", "--target", "prod", *args).stderr
+    edit_yaml(starter / DASHBOARD, lambda data: data["resources"]["dives"]["pageviews"]["targets"]["preview"].update(
+        grants={"roles": ["analysts"], "organization": False},
+    ))
+    assert "restricted share" not in md_cli.ok("validate", *args).stderr
+    assert md_cli.fake.queries() == []

@@ -10,7 +10,7 @@ from pathlib import Path
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.version import InvalidVersion, Version
 
-from .deploy import required_databases_export, role_name_problem, strip_required_databases_export
+from .deploy import required_databases_export, role_name_problem, strip_required_databases_export, users_missing_from
 from .project import Project, RenderedBlueprint
 from .schema import ValidationError
 
@@ -222,8 +222,46 @@ def dive_source_warnings(project: Project, rendered: list[RenderedBlueprint]) ->
     return warnings
 
 
+def dive_access_warnings(target: str, rendered: list[RenderedBlueprint]) -> list[str]:
+    """Compare declared readers only. External URLs and inherited access need a live check."""
+    warnings: list[str] = []
+    for blueprint in rendered:
+        for key, dive in blueprint.dives.items():
+            readers = dive.get("grants")
+            mounts = dive.get("requiredResources")
+            if dive.get("deploy") is False or not isinstance(readers, dict) or not isinstance(mounts, list):
+                continue
+            for mount in mounts:
+                if not isinstance(mount, dict):
+                    continue
+                if "share" in mount:
+                    share = blueprint.shares[str(mount["share"])]
+                elif "input" in mount:
+                    share = blueprint.inputs[str(mount["input"])]
+                else:
+                    continue
+                if str(share["access"]).upper() != "RESTRICTED":
+                    continue
+                grants = share.get("grants", {})
+                assert isinstance(grants, dict)
+                missing: list[str] = []
+                for kind, field in (("role", "roles"), ("user", "users")):
+                    diff = users_missing_from(set(readers.get(field, [])), set(grants.get(field, [])))
+                    missing.extend(f"{kind} {name}" for name in sorted(diff))
+                if readers.get("organization"):
+                    missing.append("the organization")
+                if missing:
+                    warnings.append(
+                        f"{target}: {blueprint.name}.dives.{key} grants read to {', '.join(missing)}, "
+                        f"but restricted share {share['name']!r} (alias {mount['alias']!r}) has no matching "
+                        "grant in the manifest. Check inherited or external access, or narrow the Dive's audience."
+                    )
+    return warnings
+
+
 def validation_warnings(
     project: Project, by_target: dict[str, list[RenderedBlueprint]] | None = None,
+    *, targets: list[str] | None = None,
 ) -> list[str]:
     """Non-fatal findings shared by validate and doctor."""
     warnings = role_name_warnings(project)
@@ -232,6 +270,10 @@ def validation_warnings(
         rendered = by_target[target] if by_target and target in by_target else project.render_all(target)
         warnings.extend(dive_source_warnings(project, rendered))
         warnings.extend(flight_requirement_warnings(project, rendered))
+    # Comparison targets may have been rendered only to check resource names.
+    if by_target is not None:
+        for name in targets or by_target:
+            warnings.extend(dive_access_warnings(name, by_target[name]))
     legacy = legacy_context_blueprints(project)
     if legacy:
         warnings.append(

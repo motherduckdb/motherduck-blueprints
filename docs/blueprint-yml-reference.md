@@ -271,6 +271,7 @@ resources:
   - A Dive with `organization: true` needs shares with `access: ORGANIZATION`, because a `RESTRICTED` share cannot be granted to the organization.
   - A Dive granted to roles or users needs the same roles or users in each `RESTRICTED` share's `grants`, and in the `grants` of each Flight it runs.
   - Data or Flights that are already shared more widely than the Dive can stay that way.
+- `validate` and `doctor` warn when a Dive grants access to readers without corresponding grants on a `RESTRICTED` share declared locally or mounted through an input. Check the named target and alias before changing permissions. These offline checks cannot see inherited roles, grants managed outside the repository, changes to a live share's access, or external URLs.
 - In the MotherDuck web app, the Share Dive dialog shows whether the Dive's viewers can read its data. On Save, it can grant viewers `READ` on restricted shares that the person saving owns. Share `grants` with `mode: authoritative` revoke those grants on the next deploy, so declare the audience in `blueprint.yml` instead. Declare a Dive's shares in `blueprint.yml` as well: the next deploy writes `REQUIRED_DATABASES` from the manifest again, so a share that the dialog points the Dive at is replaced.
 - Grants apply in every target. Target overrides merge into `grants`, so set `roles: []`, `users: []`, and `organization: false` under `targets.preview` when a preview should not be granted to the production audience.
 

@@ -35,7 +35,7 @@ inputs:
     required: false
     default: "3.11"
   verify-after-deploy:
-    description: Verify live identities, dependencies, and Dive status after deployment. Pre-deploy validation always runs.
+    description: Verify live identities, dependencies, Dive status and managed access after deployment. Pre-deploy validation always runs.
     required: false
     default: "true"
 
