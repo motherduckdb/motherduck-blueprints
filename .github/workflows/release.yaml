@@ -82,7 +82,12 @@ jobs:
   release-preflight:
     name: Verify Release Setup and Tag
     needs: build
-    if: github.repository == 'motherduckdb/motherduck-blueprints' && startsWith(github.ref, 'refs/tags/v')
+    # A maintainer can verify the hosted template credential before creating a tag.
+    # A branch dispatch never reaches either publication job.
+    if: >-
+      github.repository == 'motherduckdb/motherduck-blueprints' &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -106,9 +111,10 @@ jobs:
         env:
           TEMPLATE_PUSH_TOKEN: ${{ secrets.BLUEPRINTS_TEMPLATE_PUSH_TOKEN }}
           TEMPLATE_REPOSITORY: motherduckdb/blueprints-template
-        run: ./scripts/check-release-external-setup.sh
+        run: make release-external-check
 
       - name: Compare with published releases
+        if: startsWith(github.ref, 'refs/tags/v')
         id: order
         run: |
           set -euo pipefail

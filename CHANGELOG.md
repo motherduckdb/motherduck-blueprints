@@ -6,20 +6,29 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+## v0.12.0 - 2026-12-11
+
+Existing projects can keep `schemaVersion: 1`. Review the [upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0120) and [compatibility changes](docs/breaking-changes.md#v0120) before running `make upgrade VERSION=0.12.0`. Updating the default deploy caller selects every package for preview and merge. The [release notes](https://github.com/motherduckdb/motherduck-blueprints/releases/tag/v0.12.0) include steps for refreshing preview support and local documentation.
+
+### Getting started
+
 - The project and template READMEs now walk through the first local checks, preview permissions and production rollout. [Upgrading to 0.12.0](docs/tooling-and-schema-versioning.md#upgrade-to-0120) explains what changes automatically, what to review and how to refresh local project files. Each optional example has its own setup and checks.
 - Use `make list` in a new project or `.venv/bin/md-blueprints list --json` in an upgraded one to see manifest paths, resource keys and direct dependencies offline. The inventory includes disabled resources.
 - **Breaking:** [Smoke builds exclude preview credentials](docs/breaking-changes.md#preview-build-without-credentials). Refresh the preview support files after upgrading. Use `make preview` to view live data.
 
+### Access and verification
+
 - **Breaking:** [Verification checks managed access](docs/breaking-changes.md#verify-managed-access). `verify` and the deploy postcheck now fail when declared Flight, Dive, Guide or share grants, Guide organization access, or a managed share filter differ from live state or cannot be checked. Failed postchecks no longer say that nothing changed.
 - `validate` and `doctor` warn when the readers declared for a Dive lack matching grants on a restricted share in the repository. The warning identifies the target and mount and never changes access.
-
-- Commands reuse rendered targets within a single validation pass. A named render resolves its upstream inputs without rebuilding unrelated packages. Plans look up each share URL once, and deployment and verification still read fresh values. When available, PyYAML's LibYAML parser speeds up manifest loading with the same safe constructor and duplicate-key checks.
-
-- Mock, scaffold and package smoke tests use isolated source copies. They leave local build outputs and Python caches in place and skip preview credentials, installed dependencies and generated files.
-- The development extra uses a patched `filelock` for `pip-audit`. [Running the auditor now requires Python 3.11 or newer](docs/breaking-changes.md#development-audit-python-version). The CLI, deployment runtime and tests continue to support Python 3.10.
-
 - Blueprints 0.12.0 pins MotherDuck CLI `v2.0.1-2026-12-238`. Run `make install-deploy` after upgrading. Builders can now share the Guides they own. Custom role administration and Dive endorsements still require admin.
 - Guides support optional `grants.roles` and `grants.users` for named readers. Plan lists changes, deploy revokes before updating content and grants afterwards, and verification checks the result. Omitting `grants` preserves named readers. The existing `access` field controls only the organization grant. See [Guide sharing](docs/blueprint-yml-reference.md#guides).
+
+### Performance and maintenance
+
+- Commands reuse rendered targets within a single validation pass. A named render resolves its upstream inputs without rebuilding unrelated packages. Plans look up each share URL once, and deployment and verification still read fresh values. When available, PyYAML's LibYAML parser speeds up manifest loading with the same safe constructor and duplicate-key checks.
+- Mock, scaffold and package smoke tests use isolated source copies. They leave local build outputs and Python caches in place and skip preview credentials, installed dependencies and generated files.
+- The development extra uses a patched `filelock` for `pip-audit`. [Running the auditor now requires Python 3.11 or newer](docs/breaking-changes.md#development-audit-python-version). The CLI, deployment runtime and tests continue to support Python 3.10.
+- Maintainers can run the release workflow on `main` to check the build and template publishing permissions before tagging. Only a tag can publish a release.
 
 ## v0.11.4 - 2026-12-10
 
