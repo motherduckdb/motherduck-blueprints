@@ -374,7 +374,9 @@ def test_customer_template_only_watches_customer_paths(tmp_path: Path) -> None:
 
 def preview_comment_step() -> dict[str, Any]:
     steps = reusable("deploy_blueprints")["jobs"]["deploy-preview"]["steps"]
-    return next(step for step in steps if step.get("name") == "Comment on pull request")
+    comment = next(step for step in steps if step.get("name") == "Comment on pull request")
+    assert isinstance(comment, dict)
+    return comment
 
 
 def test_preview_comment_uses_the_deploy_report_and_moves_the_plan_to_the_run_summary() -> None:

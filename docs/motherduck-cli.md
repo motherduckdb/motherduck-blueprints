@@ -40,9 +40,11 @@ motherduck guide pull GUIDE_UUID --dir .imports/guide --output json
 
 Pull overwrites local files. Use `--version` to select a version. The native metadata files are useful for local authoring but omit adoption information such as owner identity and paused schedule state. Blueprints exports through `motherduck query` to retain that information.
 
+The [published CLI index](https://api.motherduck.com/cli_versions) identifies the tested CLI as `v2.0.1-2026-12-350`. It uses the same source commit as MotherDuck production `v2.0.1-2026-12-412`. [GitHub Flight sync](blueprint-yml-reference.md#github-flight-sources) and [per-run usage](repository-reference.md#flight-usage) use the new SQL functions. Older extensions, including the action's Python 3.10 fallback, lack these capabilities. Local Flight manifests continue to work on those clients.
+
 ## Command map
 
-Checked against the `v2.0.1-2026-12-238` help on 2026-12-11. Run `motherduck <group> <command> --help` for current flags and examples.
+Checked against the `v2.0.1-2026-12-350` help on 2026-12-17. Run `motherduck <group> <command> --help` for current flags and examples.
 
 | Area | Commands | Use |
 | --- | --- | --- |

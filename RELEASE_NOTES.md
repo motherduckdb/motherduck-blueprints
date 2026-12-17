@@ -1,43 +1,46 @@
-## MotherDuck Blueprints 0.12.0
+## Highlights
 
-Find the packages in a project with `make list`, give a reviewer access to a private preview, and check that deployed permissions match the manifest. [Start a new project](https://github.com/motherduckdb/blueprints-template/generate) or follow the [upgrade checklist](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.12.0/docs/tooling-and-schema-versioning.md#upgrade-to-0120).
+- Deploy a [native Flight folder from GitHub](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.13.0/docs/blueprint-yml-reference.md#github-flight-sources) at a reviewed commit and inspect [Flight hours by run](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.13.0/docs/repository-reference.md#flight-usage). Existing local Flights keep their deployment behavior. [#208][pr]
 
-## Upgrading from 0.11.4
+## Features
 
-**No manifest migration is required.** Keep `schemaVersion: 1`. On a branch in your generated project, review the [compatibility changes](#compatibility), then run
+- Pin a repository, folder and full commit SHA under `github`. Plan checks MotherDuck GitHub App access. MotherDuck reads the folder during deployment and may post a GitHub check. Config and schedule imports are off by default. Previews never import schedules. Verification checks the live commit. [#208][pr]
+- Run `.venv/bin/md-blueprints flight-usage --days 7 --json` for a read-only report. Only the report needs query history permission. Usage can lag behind run status. [#208][pr]
 
-```bash
-make cli
-.venv/bin/md-blueprints upgrade --to 0.12.0
-```
+## Bug Fixes
 
-The second command previews the diff. To apply the new pins and check the project, run
+- A missing owned-share row can no longer pass as a confirmed filter reset. [#208][pr]
+- CLI installation recognizes equivalent paths to the same executable, including redundant directory separators. [#208][pr]
 
-```bash
-make upgrade VERSION=0.12.0
-make validate
-make doctor
-.venv/bin/md-blueprints list
-```
+## Maintenance
 
-- **Before opening the PR**, check the deployment plan, schedules, grants and `runOnDeploy` settings. Changing the generated deploy workflow selects **every package** for preview and merge. With staging enabled, the merge deploys staging and a published release promotes production.
-- **If you use Dives**, inspect `.venv/bin/md-blueprints sync-preview`, save custom changes and rerun with `--write`. Build a Dive with `make preview-smoke NAME=<package>`.
-- **For local export and live commands**, run `make install-deploy` to install MotherDuck CLI `v2.0.1-2026-12-238`.
-- **To pick up the new documentation and Makefile shortcuts**, [compare a fresh template](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.12.0/docs/tooling-and-schema-versioning.md#compare-template-files). A pin update leaves your README, agent instructions, examples and editor schemas untouched. Use the direct CLI if your Makefile has no `list` target.
+- Plans reflect that new Dives start private in every organization. Existing grants are unaffected. Export reports identify the GitHub origin of a Flight version when available. Imported packages remain disabled. [#208][pr]
+- CLI help accepts the optional Python 3.15 formatter, and the workflow test checks the preview comment type for mypy 2.5. [#208][pr]
 
-Workflows using the floating `@v0` reference pick up this release automatically. Check local CLI pins separately. For older projects, also review [earlier breaking changes](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.12.0/docs/breaking-changes.md).
+## Tooling and Release
 
-## What's new
-
-- [Guide sharing](https://github.com/motherduckdb/motherduck-blueprints/pull/201) supports named users and roles. Builders can share Guides they own. Omitting `grants` preserves existing named readers. `access` controls the organization grant.
-- [Package discovery and examples](https://github.com/motherduckdb/motherduck-blueprints/pull/205) give users and agents a local map of manifest paths, resource keys and dependencies. Use `.venv/bin/md-blueprints list --json` in scripts. The [first deployment walkthrough](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.12.0/docs/setup-your-repository.md) shows how to share a preview without widening production access.
-- [Validation and rendering](https://github.com/motherduckdb/motherduck-blueprints/pull/203) reuse target results and use LibYAML where available. In a local 240-package benchmark, median validation time dropped from 250 to 147 ms across seven runs per version. Plans reuse each share URL within one read-only pass.
-- [Access diagnostics](https://github.com/motherduckdb/motherduck-blueprints/pull/204) warn about missing grants on restricted shares and distinguish preflight failures from failures after writes. [Isolated smoke tests](https://github.com/motherduckdb/motherduck-blueprints/pull/202) preserve local caches and build outputs.
+- Blueprints 0.13.0 pins MotherDuck CLI `v2.0.1-2026-12-350`. Use Python 3.11 or newer in Actions for the new Flight features. [#208][pr]
 
 ## Compatibility
 
-- **[Managed access verification](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.12.0/docs/breaking-changes.md#verify-managed-access)** can now fail on missing grants, unexpected authoritative grants, different Guide access or share filters, and unreadable managed settings. A failed postcheck leaves applied changes in place. Inspect `make plan` on the same target before retrying.
-- **[Preview builds](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.12.0/docs/breaking-changes.md#preview-build-without-credentials)** exclude Vite environment values after refreshing support files. Use the development server for live access. If an earlier static build containing a token was shared, revoke the exposed token.
-- **[Dependency audits](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.12.0/docs/breaking-changes.md#development-audit-python-version)** require Python 3.11+ for the patched cache dependency. The CLI, deployments and tests continue to support Python 3.10.
+- [Share filter checks](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.13.0/docs/breaking-changes.md#missing-share-filter-row) can now fail verification when the owning identity cannot confirm a reset. Check the live share before redeploying. [#208][pr]
+- [Plan and export output](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.13.0/docs/breaking-changes.md#flight-and-dive-reporting) includes revised Dive notes and optional `sourceOrigin.github`. Check strict report parsers. [#208][pr]
 
-**Full diff:** https://github.com/motherduckdb/motherduck-blueprints/compare/v0.11.4...v0.12.0
+Keep `schemaVersion: 1`. On a branch, run `make cli` and preview the changes with `.venv/bin/md-blueprints upgrade --to 0.13.0`. After reviewing the diff, run
+
+```bash
+make upgrade VERSION=0.13.0
+make validate
+make doctor
+make install-deploy
+```
+
+Changing the generated deploy workflow selects **every package** for preview and merge. Review grants, schedules and `runOnDeploy` first. With staging, a published release promotes production. Workflows using `@v0` pick up the release automatically. See the [upgrade checklist](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.13.0/docs/tooling-and-schema-versioning.md#upgrade-to-0130) for editor schemas and older projects.
+
+## Verification
+
+- Regression tests in [#208][pr] exercise GitHub sync, preview cleanup, origin checks, export and usage with simulated resources. The [release workflow](https://github.com/motherduckdb/motherduck-blueprints/actions/workflows/release.yaml) checks the package and generated template before publication.
+
+[pr]: https://github.com/motherduckdb/motherduck-blueprints/pull/208
+
+**Full diff:** https://github.com/motherduckdb/motherduck-blueprints/compare/v0.12.0...v0.13.0

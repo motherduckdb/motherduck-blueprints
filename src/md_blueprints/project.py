@@ -36,6 +36,23 @@ RESOURCE_DEFINITIONS = {
 }
 
 
+def github_flight_source(github: dict[str, object]) -> str:
+    """Format the native owner/repo@commit[:folder] argument. Never deploy a moving ref."""
+    repo = str(github["repository"])
+    commit = str(github["commit"])
+    path = str(github.get("path", ""))
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or {".", ".."}.intersection(repo.split("/")):
+        raise ValidationError("github.repository must be owner/repository")
+    if not re.fullmatch(r"[a-fA-F0-9]{40}", commit):
+        raise ValidationError("github.commit must be a full 40-character Git commit SHA")
+    if path and (
+        path.strip() != path or any(part in {"", ".", ".."} for part in path.split("/"))
+        or not path.isprintable() or "\\" in path
+    ):
+        raise ValidationError("github.path must be a relative folder without empty, . or .. segments")
+    return f"{repo}@{commit.lower()}" + (f":{path}" if path else "")
+
+
 class CommandError(Exception):
     pass
 
@@ -798,41 +815,59 @@ class Project:
         flights = self._render_resources(
             resources_node.get("flights", {}), target, context, blueprint=blueprint, group="flights"
         )
-        for flight in flights.values():
-            flight["sourcePath"] = str(
-                require_within(
-                    blueprint.dir / str(flight["source"]),
-                    blueprint.dir,
-                    f"Flight source for {blueprint.name}",
-                )
-            )
-            flight["requirementsPath"] = str(
-                require_within(
-                    blueprint.dir / str(flight["requirements"]),
-                    blueprint.dir,
-                    f"Flight requirements for {blueprint.name}",
-                )
-            )
-            if flight.get("chart"):
-                flight["chartPath"] = str(
+        for key, flight in flights.items():
+            github = flight.get("github")
+            if isinstance(github, dict):
+                # Reject conflicting declarations before adding local-file defaults.
+                conflicts = {
+                    "source", "requirements", "chart", "config", "secrets", "accessTokenName",
+                    "instanceType", "maxRuntimeSec", "scheduleCron", "manageSchedule",
+                }.intersection(flight)
+                if conflicts:
+                    raise ValidationError(
+                        f"{blueprint.name}.flights.{key}.github cannot be combined with {', '.join(sorted(conflicts))}"
+                    )
+                try:
+                    github_flight_source(github)
+                except ValidationError as exc:
+                    raise ValidationError(f"{blueprint.name}.flights.{key} for {target}: {exc}") from exc
+                if target == "preview":
+                    github["includeSchedule"] = False
+            else:
+                flight["sourcePath"] = str(
                     require_within(
-                        blueprint.dir / str(flight["chart"]),
+                        blueprint.dir / str(flight["source"]),
                         blueprint.dir,
-                        f"Flight chart for {blueprint.name}",
+                        f"Flight source for {blueprint.name}",
                     )
                 )
-            policies = target_settings.get("policies", {})
-            if target == "preview" and isinstance(policies, dict) and policies.get("disableSchedules") is True:
-                flight["scheduleCron"] = ""
-            config = flight.get("config", {})
-            flight["config"] = {
-                str(key): config_value(value) for key, value in (config if isinstance(config, dict) else {}).items()
-            }
-            flight.setdefault("secrets", [])
-            flight.setdefault("accessTokenName", "")
-            flight.setdefault("scheduleCron", "")
-            if "maxRuntimeSec" in flight:
-                flight["maxRuntimeSec"] = int(str(flight["maxRuntimeSec"]))  # validated by _render_resources
+                flight["requirementsPath"] = str(
+                    require_within(
+                        blueprint.dir / str(flight["requirements"]),
+                        blueprint.dir,
+                        f"Flight requirements for {blueprint.name}",
+                    )
+                )
+                if flight.get("chart"):
+                    flight["chartPath"] = str(
+                        require_within(
+                            blueprint.dir / str(flight["chart"]),
+                            blueprint.dir,
+                            f"Flight chart for {blueprint.name}",
+                        )
+                    )
+                policies = target_settings.get("policies", {})
+                if target == "preview" and isinstance(policies, dict) and policies.get("disableSchedules") is True:
+                    flight["scheduleCron"] = ""
+                config = flight.get("config", {})
+                flight["config"] = {
+                    str(key): config_value(value) for key, value in (config if isinstance(config, dict) else {}).items()
+                }
+                flight.setdefault("secrets", [])
+                flight.setdefault("accessTokenName", "")
+                flight.setdefault("scheduleCron", "")
+                if "maxRuntimeSec" in flight:
+                    flight["maxRuntimeSec"] = int(str(flight["maxRuntimeSec"]))  # validated by _render_resources
             flight["runOnDeploy"] = flight.get("runOnDeploy", False)
             flight["waitForRun"] = flight.get("waitForRun", False)
             grants = flight.get("grants")
@@ -1187,13 +1222,13 @@ class Project:
         for key, flight in blueprint.flights.items():
             if "manageSchedule" in flight and not isinstance(flight["manageSchedule"], bool):
                 raise ValidationError(f"flights.{key}.manageSchedule must be boolean")
-            for required_field in ["name", "sourcePath", "requirementsPath"]:
-                require_nonempty(flight.get(required_field), f"flights.{key}.{required_field}")
-            require_file(Path(str(flight["sourcePath"])))
-            require_file(Path(str(flight["requirementsPath"])))
-            if flight.get("chartPath"):
-                require_file(Path(str(flight["chartPath"])))
-            validate_python(Path(str(flight["sourcePath"])))
+            require_nonempty(flight.get("name"), f"flights.{key}.name")
+            if "github" not in flight:
+                require_file(Path(str(flight["sourcePath"])))
+                require_file(Path(str(flight["requirementsPath"])))
+                if flight.get("chartPath"):
+                    require_file(Path(str(flight["chartPath"])))
+                validate_python(Path(str(flight["sourcePath"])))
             schedule = str(flight.get("scheduleCron", ""))
             if schedule and (problem := cron_problem(schedule)):
                 entry = "schedule-cron-zero-step" if problem.endswith(ZERO_STEP_PROBLEM) else "schedule-cron-fields"

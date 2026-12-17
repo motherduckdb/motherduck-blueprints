@@ -530,7 +530,7 @@ def test_flight_run_grants_reconcile_case_insensitively_and_revoke_only_when_aut
     assert "current grants could not be read at plan time" in flight["notes"]
 
 
-def test_dive_read_grants_reconcile_and_revoke_the_default_organization_grant_only_when_authoritative(
+def test_dive_read_grants_revoke_existing_organization_grant_only_when_authoritative(
     starter: Path, md_cli: Cli,
 ) -> None:
     fake = md_cli.fake
@@ -540,16 +540,14 @@ def test_dive_read_grants_reconcile_and_revoke_the_default_organization_grant_on
         edit_yaml(starter / DASHBOARD, lambda data: data["resources"]["dives"]["pageviews"].update(grants=grants))
 
     grant(roles=["analysts"])
-    # An organization exempt from private-by-default still gets an organization grant on a new Dive.
-    fake.seed(roles={"analysts": {}}, dive_organization_grant_by_default=True)
+    fake.seed(roles={"analysts": {}})
     dive = records(md_cli.ok("plan", "--root", str(starter), "--json"))[dive_key]
     assert dive["action"] == "create" and "will grant read to: role analysts" in dive["notes"]
 
     md_cli.ok("deploy", "--root", str(starter))
     dive_id = fake.ids("dives")["Wikipedia Pageviews"]
     assert f"GRANT READ ON DIVE '{dive_id}' TO ROLE \"analysts\";" in fake.queries()
-    # Additive mode keeps the organization grant MotherDuck gives a new Dive in an exempt organization.
-    assert sorted(fake.state()["dive_grantees"][dive_id]) == [["analysts", "role"], ["fake org", "organization"]]
+    assert fake.state()["dive_grantees"][dive_id] == [["analysts", "role"]]
 
     # Names match without regard to case, so a second deploy changes nothing.
     fake.seed(dive_grantees={dive_id: [["Analysts", "role"], ["fake org", "organization"], ["ops", "user"]]})
@@ -606,6 +604,7 @@ def test_new_dive_without_grants_is_flagged_and_left_private(starter: Path, md_c
     ))
     dive = records(md_cli.ok("plan", "--root", str(starter), "--json"))[("wikipedia-pageviews", "dive", "pageviews")]
     assert "no grants declared: MotherDuck makes a new Dive readable only by its owner" in dive["notes"]
+    assert "unless" not in dive["notes"]
 
     md_cli.ok("deploy", "--root", str(starter))
     dive_id = fake.ids("dives")["Wikipedia Pageviews"]
@@ -624,13 +623,13 @@ def test_new_dive_with_authoritative_grants_starts_without_the_organization_gran
     edit_yaml(starter / DASHBOARD, lambda data: data["resources"]["dives"]["pageviews"].update(
         grants={"roles": ["analysts"], "mode": "authoritative"},
     ))
-    fake.seed(roles={"analysts": {}}, dive_organization_grant_by_default=True)
+    fake.seed(roles={"analysts": {}})
     dive = records(md_cli.ok("plan", "--root", str(starter), "--json"))[("wikipedia-pageviews", "dive", "pageviews")]
-    assert "will revoke the organization read grant if MotherDuck gives the new Dive one" in dive["notes"]
+    assert "will grant read to: role analysts" in dive["notes"] and "will revoke" not in dive["notes"]
 
     md_cli.ok("deploy", "--root", str(starter))
     dive_id = fake.ids("dives")["Wikipedia Pageviews"]
-    assert f"REVOKE READ ON DIVE '{dive_id}' FROM ORGANIZATION;" in fake.queries()
+    assert not any("REVOKE READ ON DIVE" in query for query in fake.queries())
     assert fake.state()["dive_grantees"][dive_id] == [["analysts", "role"]]
 
 

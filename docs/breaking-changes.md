@@ -10,6 +10,26 @@ This page lists every backward-incompatible change in MotherDuck Blueprints, new
 
 Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, **Find**, **Fix**, and **Implemented in**.
 
+## v0.13.0
+
+### missing-share-filter-row
+
+- **Changed in:** v0.13.0
+- **What changed:** Only a single owned-share row with a null `include_pattern` confirms an unfiltered share. A missing or ambiguous row previously could pass as a reset.
+- **Symptom:** A plan reports unreadable state and proposes reconciliation. Verification fails if it cannot confirm the filter.
+- **Find:** Check packages with `includePattern: null` and run `plan` with the target identity. Inspect `SELECT name, include_pattern FROM md_list_database_shares()` under that identity.
+- **Fix:** Confirm the share still exists and use the owning identity. If another tool manages filtering, omit `includePattern`. Run `verify` again.
+- **Implemented in:** `md_blueprints.deploy.Deployer._live_include_pattern` and `_managed_share_plan`.
+
+### flight-and-dive-reporting
+
+- **Changed in:** v0.13.0
+- **What changed:** Plan notes for a new Dive no longer mention an organization exemption or a possible default grant revocation. A Flight export can include `sourceOrigin.github` and an ownership warning for a version read from GitHub.
+- **Symptom:** Consumers matching exact plan text or rejecting extra report fields may fail.
+- **Find:** Check parsers of `plan --json`, `import` and `import.json`.
+- **Fix:** Read the structured action and ID fields, treat notes as display text, and allow optional origin metadata. Existing Dive grants and local Flight manifests are unchanged.
+- **Implemented in:** `md_blueprints.deploy.NEW_DIVE_WITHOUT_GRANTS_NOTE`, `Deployer._object_grant_plan_note` and `md_blueprints.importer.convert`.
+
 ## v0.12.0
 
 ### preview-build-without-credentials

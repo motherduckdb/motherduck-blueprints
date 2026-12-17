@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: motherduckdb/motherduck-blueprints@v0.12.0
+      - uses: motherduckdb/motherduck-blueprints@v0.13.0
 ```
 
 The action installs its own Python dependencies. Validation is the default command and needs no token. Import, planning, verification, deployment, and cleanup read the job's environment token. Import also installs the tested MotherDuck CLI. See [CI and compatibility](motherduck-cli.md#ci-and-compatibility) for how commands reach MotherDuck.
@@ -65,7 +65,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
-      - uses: motherduckdb/motherduck-blueprints@v0.12.0
+      - uses: motherduckdb/motherduck-blueprints@v0.13.0
         env:
           MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
         with:
@@ -81,7 +81,7 @@ This minimal workflow runs only when you request it. For automatic PR previews, 
 
 | Input | Default | Purpose |
 | --- | --- | --- |
-| `command` | `validate` | CLI command: `list`, `validate`, `plan`, `deploy`, `verify`, `cleanup`, `import`, `guides`, `doctor`, or `upgrade`. |
+| `command` | `validate` | CLI command: `list`, `validate`, `plan`, `deploy`, `verify`, `flight-usage`, `cleanup`, `import`, `guides`, `doctor`, or `upgrade`. |
 | `target` | Command default | `prod` for deploy/plan; `preview` for cleanup; validation checks every target. |
 | `branch` | Empty | Required for preview deployment and cleanup. Pass the branch name directly; no extra quotes are needed. |
 | `blueprints` | All packages | Comma-separated package names, such as `orders,revenue`. Dependencies expand according to the target. |
@@ -101,6 +101,8 @@ The action installs Blueprints into its own virtual environment under the runner
 
 Pin the action and your local CLI to the same release. See [upgrades](tooling-and-schema-versioning.md).
 
+Use Python 3.11 or newer for [GitHub Flight sources](blueprint-yml-reference.md#github-flight-sources) or `command: flight-usage`. The latter is a separate read-only step. Set `blueprints` to the producer packages and `args: --days 7 --json` for a [run report](repository-reference.md#flight-usage). It needs query history permission and writes the report to the job log. Normal deployments never request usage data.
+
 ## Prepare Guides in CI
 
 Guide CI support requires Blueprints 0.7.0 or newer. New customer templates include **Prepare Guide context** under Actions. Run it manually with an optional dbt path, then download its `guide-context` artifact. It contains `guide-context.md`, with the agent instructions and discovered sources. It needs no MotherDuck token or model credentials and does not write Guide files.
@@ -114,7 +116,7 @@ permissions:
   contents: read
 jobs:
   context:
-    uses: motherduckdb/motherduck-blueprints/.github/workflows/reusable_prepare_guide_context.yaml@v0.12.0
+    uses: motherduckdb/motherduck-blueprints/.github/workflows/reusable_prepare_guide_context.yaml@v0.13.0
     with:
       root: .
       # dbt: analytics/dbt # Optional path inside the checkout.
@@ -128,7 +130,7 @@ To integrate an existing agent in the same job, use the composite action:
 - uses: actions/checkout@v7
   with:
     persist-credentials: false
-- uses: motherduckdb/motherduck-blueprints@v0.12.0
+- uses: motherduckdb/motherduck-blueprints@v0.13.0
   id: context
   with:
     command: guides
@@ -136,7 +138,7 @@ To integrate an existing agent in the same job, use the composite action:
 # Your existing agent step goes here. Give it the same checkout and pass
 # steps.context.outputs.stdout-file through an environment variable.
 # Instruct it to read that file and follow the Guide authoring workflow.
-- uses: motherduckdb/motherduck-blueprints@v0.12.0
+- uses: motherduckdb/motherduck-blueprints@v0.13.0
   with:
     command: validate
 ```
@@ -172,7 +174,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: motherduckdb/motherduck-blueprints@v0.12.0
+      - uses: motherduckdb/motherduck-blueprints@v0.13.0
         id: context
         with:
           command: guides
@@ -214,7 +216,7 @@ jobs:
           git apply --include='guides/**' "$RUNNER_TEMP/agent.patch"
           git add -N -- guides
           git diff --binary -- guides > "$RUNNER_TEMP/guide-updates.patch"
-      - uses: motherduckdb/motherduck-blueprints@v0.12.0
+      - uses: motherduckdb/motherduck-blueprints@v0.13.0
         with:
           command: validate
       - uses: actions/upload-artifact@v7
@@ -235,7 +237,7 @@ By default, deployment then reads back resource identities and checks declared s
 For a separate read-only check of existing resources, including disabled imported bindings, use:
 
 ```yaml
-- uses: motherduckdb/motherduck-blueprints@v0.12.0
+- uses: motherduckdb/motherduck-blueprints@v0.13.0
   env:
     MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
   with:

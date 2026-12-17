@@ -2,13 +2,15 @@
 
 **New project?** [Try the Wikipedia dashboard](setup-your-repository.md) or [check the example locally](setup-your-repository.md#work-locally-optional) without a MotherDuck token.
 
-**Existing project?** [Import live resources](adopt-existing-resources.md), [add Blueprints to a repository](setup-your-repository.md#add-blueprints-to-an-existing-repository), or [upgrade to 0.12.0](tooling-and-schema-versioning.md#upgrade-to-0120).
+**Existing project?** [Import live resources](adopt-existing-resources.md), [add Blueprints to a repository](setup-your-repository.md#add-blueprints-to-an-existing-repository), or [upgrade to 0.13.0](tooling-and-schema-versioning.md#upgrade-to-0130).
 
 ## By task
 
 | I want to | Read |
 | --- | --- |
 | See which packages are in this repository | [List packages and dependencies](repository-reference.md#list-packages) |
+| Deploy a native Flight folder from GitHub | [Pin a Flight to a commit](blueprint-yml-reference.md#github-flight-sources) |
+| Inspect Flight hours by run | [Report Flight usage](repository-reference.md#flight-usage) |
 | Let a teammate see a private preview | [Grant access to the Dive and share](setup-your-repository.md#let-a-reviewer-open-the-preview) |
 | Fix a failed or stuck workflow run | [If something does not work](setup-your-repository.md#if-something-does-not-work) |
 | Look up a `blueprint.yml` field, default, or target override | [blueprint.yml reference](blueprint-yml-reference.md) |
