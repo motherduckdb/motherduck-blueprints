@@ -62,7 +62,7 @@ Every leaf package is independently deployable. Use:
 
 Nested team or domain directories are allowed. In canonical roots, the directory immediately containing `blueprint.yml` must match the blueprint's lowercase slug. Typed roots reject mismatched resource groups. Custom include roots and legacy `blueprints/` packages remain unconstrained.
 
-Resource source files must remain inside their package, including after symlink resolution.
+Local source files must remain inside their package, including after symlink resolution. A [GitHub Flight source](blueprint-yml-reference.md#github-flight-sources) references a remote folder at an explicit commit.
 
 ## Inputs, Outputs, and Deployment Graph
 
@@ -163,7 +163,7 @@ Run these in a project generated from the template. `make help` lists the availa
 
 ### List packages
 
-`make list` shows each discovered package in dependency order. In older projects without the shortcut, use `.venv/bin/md-blueprints list` after [upgrading the CLI](tooling-and-schema-versioning.md#upgrade-to-0120).
+`make list` shows each discovered package in dependency order. In older projects without the shortcut, use `.venv/bin/md-blueprints list` after [upgrading the CLI](tooling-and-schema-versioning.md#upgrade-to-0130).
 
 ```text
 wikipedia-pageviews-ingest  flights/wikipedia-pageviews-ingest/blueprint.yml
@@ -202,15 +202,31 @@ Scaffolding and local preview commands accept a name as the second word or as `N
 
 Customer repositories include a manual **Prepare Guide context** workflow. It uploads the same brief as a `guide-context` artifact for an agent to consume. The composite action supports `command: guides`, a named `dbt` input, and a `stdout-file` output. See [Guide CI integration](github-action.md#prepare-guides-in-ci) for custom jobs and optional agent authoring.
 
-`make validate` renders every declared target, validates contracts and uniqueness, checks Flight Python syntax and source boundaries, and validates Dive mounts and Guide references. `make plan` queries live state without mutations. A non-selected stable producer must already expose its declared share or planning fails before deployment.
+`make validate` renders every declared target, validates contracts and uniqueness, checks local Flight Python syntax and source boundaries, and validates Dive mounts and Guide references. `make plan` queries live state without mutations. A non-selected stable producer must already expose its declared share or planning fails before deployment.
 
 `make verify` checks live identities and dependencies, intended Dive status, declared Flight, Dive, Guide and share grants, Guide organization access and managed share filters. If it reports a mismatch, use `make plan` with the same target and branch to inspect what would change. See [verification after deployment](github-action.md#checks-before-and-after-deployment).
+
+## Flight usage
+
+Run a read-only report for the production Flight package with
+
+```bash
+.venv/bin/md-blueprints flight-usage --blueprints wikipedia-pageviews-ingest --days 7 --json
+```
+
+Omit `--json` for a text table. Use `--branch feature/local` for a preview or `--target staging` for staging. The default is production. The command selects only the named packages, without adding dependencies. Omit `--blueprints` to select all packages. Disabled, unbound Flights are skipped. A bound Flight is checked against its UUID and owner even when deployment is disabled. A missing or ambiguous identity stops the report.
+
+The command reads `md_information_schema.flight_usage` for runs starting within the last 1 to 365 days (default 7, in 24-hour periods). Each row includes the package and resource key, Flight and run UUIDs, start and end times, size, trigger and Flight hours. Use `run_id` to identify a run. Flight hours measure usage. They do not give a dollar cost. Usage can arrive after a run ends, and an unavailable snapshot can return no rows. Use `motherduck flight get-run` or `waitForRun: success` for live status.
+
+This report requires query history access, the target token and the current MotherDuck extension for DuckDB 2.0.1. Run `make install-deploy` to use the tested CLI. The report never runs as part of deployment or verification.
 
 ## Dives
 
 Preview Dives use `draft`. A Dive that omits `status` gets `draft` in preview; a Dive with another base `status` needs `targets.preview.status: draft`, or preview validation fails. Production manifests can declare `draft`, `ready`, `endorsed`, or `archived`; omitting `status` preserves the live value during content updates. Deployment plans show current and desired status, and endorsement requires an organization-admin identity.
 
 A deployed Dive is owned by the deployment identity. Other people open it through a `read` grant. MotherDuck makes a new Dive readable only by its owner, so declare the audience with the Dive's [`grants`](blueprint-yml-reference.md#dives). The starter and the `new dive` scaffold grant the organization in production and nobody in preview, matching their shares. A grant on the Dive does not include its data, so the same audience needs `READ` on the shares the Dive mounts. Share the data as widely as the Dive and no wider; the [Dives reference](blueprint-yml-reference.md#dives) shows how.
+
+In the web app, a viewer can allow links to a trusted site from the external link prompt. The preference applies to the exact origin, including scheme and port. Viewers can remove it in **Settings → Preferences → Dive links**. This is a per-user setting outside the manifest and local preview. Keep credentials and sensitive data out of link URLs.
 
 Dive source imports from `@motherduck/react-sql-query` only what production Dives provide: `useSQLQuery`, `useExport`, `useDiveState`, `useRunFlight`, `useFlightRun`, `quoteSqlIdentifier`, and `quoteSqlString`. The other importable libraries are React 18.3.1, d3 7.9.0, lucide-react 0.468.0, and recharts 3.7.0, with Tailwind CSS 3.4.17 classes. The local preview pins the same versions, and `make preview-smoke` fails on any other import from the SDK. The local preview keeps `useDiveState` values in the page URL, so they survive a reload. As in production, a BIGINT or HUGEINT value stored with `useDiveState` is read back as a JavaScript `bigint`. Convert such values with `Number()` before charting them. `useRunFlight` and `useFlightRun` start and follow a Flight run by UUID. Any viewer of a Dive can start a Flight that they own or hold a `run` grant on, so give the Dive's audience a grant with the Flight's [`grants`](blueprint-yml-reference.md#flights). A viewer who is not the Flight's owner or an organization admin can follow only the runs they started. Blueprints does not substitute Flight IDs into Dive source: a Dive that names a Flight by UUID runs that Flight from every target, including previews, so point it at a Flight that is safe to run from a preview. The local preview runs Flights with your token, so it can run a Flight only when you own it or hold a grant.
 

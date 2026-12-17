@@ -13,7 +13,7 @@ from .project import CommandError
 from .tls import ssl_context
 
 
-SUPPORTED_VERSION = "v2.0.1-2026-12-238"
+SUPPORTED_VERSION = "v2.0.1-2026-12-350"
 # A statement that waits on a lost connection would otherwise hold a CI job until GitHub's six-hour limit.
 QUERY_TIMEOUT_ENV = "MD_BLUEPRINTS_QUERY_TIMEOUT_SECONDS"
 QUERY_TIMEOUT_DEFAULT_SECONDS = 900
@@ -74,7 +74,8 @@ def install_cli() -> None:
     result = subprocess.run([str(installed), "--version"], capture_output=True, text=True, check=False)
     if result.returncode or result.stdout.strip() != SUPPORTED_VERSION:
         raise CommandError(f"MotherDuck CLI installation did not produce {SUPPORTED_VERSION}")
-    if executable() != str(installed) and executable() != str(installed.resolve()):
+    active = executable()
+    if not active or Path(active).resolve() != installed.resolve():
         raise CommandError(f"Another MotherDuck CLI shadows {installed}. Put its directory first on PATH.")
 
 

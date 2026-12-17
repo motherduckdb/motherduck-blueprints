@@ -315,6 +315,18 @@ def convert(snapshot: dict[str, Any], target: str) -> tuple[str, dict[str, str],
             for filename, contents in files.items() if filename != "blueprint.yml"
         },
     }
+    if kind == "flight" and isinstance(origin := content.get("origin"), dict):
+        github = origin.get("github")
+        if isinstance(github, dict):
+            # Origin describes this version, not a persistent GitHub link or write authorization.
+            report["sourceOrigin"] = {"github": {
+                key: github[key] for key in ("repo_full_name", "path", "ref", "commit_sha", "tree_sha")
+                if isinstance(github.get(key), str)
+            }}
+            warnings.append(
+                "This version came from GitHub. Deploying the exported local files creates a version "
+                "without GitHub origin. Review source ownership and any active sync before enabling deployment."
+            )
     files["import.json"] = json.dumps(report, indent=2) + "\n"
     files["README.md"] = (
         f"# Imported {kind}\n\nBound to {resource_id} in target {target}; original owner: {owner}.\n\n"

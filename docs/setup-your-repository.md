@@ -99,7 +99,7 @@ Work on a branch. Generate the template in a separate temporary directory so you
 ```bash
 scratch="$(mktemp -d)"
 python3 -m venv "$scratch/cli"
-"$scratch/cli/bin/python" -m pip install "md-blueprints @ git+https://github.com/motherduckdb/motherduck-blueprints.git@v0.12.0"
+"$scratch/cli/bin/python" -m pip install "md-blueprints @ git+https://github.com/motherduckdb/motherduck-blueprints.git@v0.13.0"
 "$scratch/cli/bin/md-blueprints" init "$scratch/starter"
 ```
 
@@ -118,7 +118,7 @@ For a manifest in a subdirectory, use the [direct action](github-action.md#input
 | A preview link says access denied | [Grant the reviewer access to both the Dive and the share](#let-a-reviewer-open-the-preview). Confirm the PR is still open. |
 | The local dashboard cannot find its share | The starter expects the stable share. [Check the local mount and token](#work-locally-optional) or use the hosted branch preview. |
 | `Verification found` or `Verification could not check` | Read the resource names in the failure, then run `make plan` against the same target. A failed postcheck leaves applied changes in place. [Check permissions and filters](breaking-changes.md#verify-managed-access). |
-| `make list` is missing | Older Makefiles keep their original targets. After [upgrading](tooling-and-schema-versioning.md#upgrade-to-0120), use `.venv/bin/md-blueprints list`. |
+| `make list` is missing | Older Makefiles keep their original targets. After [upgrading](tooling-and-schema-versioning.md#upgrade-to-0130), use `.venv/bin/md-blueprints list`. |
 | Waiting for approval | Approve the deployment in Actions if you configured required environment reviewers. Reject runs you no longer need, such as cleanup for a Dependabot branch. |
 | Production deploy stays queued | An older production run is waiting for approval, and later `main` deploys queue behind it. Approve or reject the older run; the queued runs then deploy in order. If you reject a run, run **Deploy Blueprints** manually for `prod` so that its changes deploy too. |
 | A production deploy failed | Later pushes deploy only the packages they change. Re-run the failed job, or run **Deploy Blueprints** manually for `prod`. |
@@ -210,7 +210,7 @@ Promotion reconciles the tagged code under the production service account. It do
 
 ## Keep the tooling current
 
-Review the [upgrade checklist](tooling-and-schema-versioning.md#upgrade-to-0120) before changing any pins. The scheduled Doctor workflow reports outdated tooling and configuration problems.
+Review the [upgrade checklist](tooling-and-schema-versioning.md#upgrade-to-0130) before changing any pins. The scheduled Doctor workflow reports outdated tooling and configuration problems.
 
 For existing resources, run `make install-deploy`, authenticate with `motherduck login`, check `motherduck status`, then run `make export`. Follow the [adoption guide](adopt-existing-resources.md) before enabling deployment. Other live local commands require the target token through your secret manager. For a custom workflow, see [GitHub Action inputs](github-action.md).
 

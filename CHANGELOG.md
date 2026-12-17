@@ -6,6 +6,16 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+## v0.13.0 - 2026-12-17
+
+Keep `schemaVersion: 1`. Follow the [upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0130) and run `make install-deploy` for MotherDuck CLI `v2.0.1-2026-12-350`. Local Flight deployment remains the default.
+
+- Deploy a [native GitHub Flight folder](docs/blueprint-yml-reference.md#github-flight-sources) at a pinned commit. Plan checks installation access, deployment checks the returned origin before grants or a run, and verification checks the current version. Config and schedule imports are optional. Preview schedules stay disabled.
+- Use [`flight-usage`](docs/repository-reference.md#flight-usage) for a separate, read-only report of recorded runs and Flight hours. Deployment does not need query history permission.
+- [Plan and export output](docs/breaking-changes.md#flight-and-dive-reporting) reflects private new Dives in every organization and optional Flight origin metadata. Imported Flights stay disabled.
+- **Breaking:** [Managed filter verification](docs/breaking-changes.md#missing-share-filter-row) distinguishes a missing share row from a confirmed filter reset.
+- The CLI installer recognizes equivalent paths to the installed binary, including a redundant directory separator.
+
 ## v0.12.0 - 2026-12-11
 
 Existing projects can keep `schemaVersion: 1`. Review the [upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0120) and [compatibility changes](docs/breaking-changes.md#v0120) before running `make upgrade VERSION=0.12.0`. Updating the default deploy caller selects every package for preview and merge. The [release notes](https://github.com/motherduckdb/motherduck-blueprints/releases/tag/v0.12.0) include steps for refreshing preview support and local documentation.

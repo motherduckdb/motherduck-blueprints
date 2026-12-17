@@ -161,7 +161,7 @@ Required fields are `name` and `database`.
 **`includePattern`.**
 
 - An omitted field leaves the current filter unmanaged, `null` resets the share to unfiltered, and an empty array includes nothing.
-- Deploy skips `SET INCLUDE_PATTERN` when the live pattern already matches.
+- Deploy skips `SET INCLUDE_PATTERN` when the live pattern already matches. Blueprints reads the owned share through `md_list_database_shares()`. A missing row cannot confirm a reset. The web app's Filtered label can also reflect row or column policies. Blueprints manages only the include pattern.
 - Include patterns need a Business or Free Trial organization and a native, not DuckLake, database.
 
 **`grants`.**
@@ -199,7 +199,7 @@ resources:
             roles: []
 ```
 
-Required fields are `name`, `source`, and `requirements`. Optional fields include `id`, `owner`, `deploy`, `manageSchedule`, `chart`, `scheduleCron`, `accessTokenName`, `maxRuntimeSec`, `instanceType`, `runOnDeploy`, `waitForRun`, `grants`, `secrets`, `config`, and `targets`.
+A local Flight requires `name`, `source` and `requirements`. To deploy a native Flight folder from another repository, use [a GitHub source](#github-flight-sources) instead. Optional fields include `id`, `owner`, `deploy`, `manageSchedule`, `chart`, `scheduleCron`, `accessTokenName`, `maxRuntimeSec`, `instanceType`, `runOnDeploy`, `waitForRun`, `grants`, `secrets`, `config`, and `targets`.
 
 - `scheduleCron` is a 5-field UTC cron expression (minute, hour, day of month, month, day of week) that uses digits and `* , / -` only, without names such as `MON`. Validation checks each field's range and rejects a step of `0`. Quote a schedule that starts with `*`, for example `"*/15 * * * *"`.
 - `maxRuntimeSec: 0` means no timeout.
@@ -220,7 +220,7 @@ Without `instanceType`, a new Flight gets the plan default and an existing Fligh
 
 For complete Flights, see the [examples](examples/README.md): an API load, a SQL transformation with a run chart, and an hourly monitor that uses `instanceType` and an optional secret.
 
-Flight source must exist and parse as Python. Cron values use five UTC fields. The default preview policy disables schedules. `waitForRun: success` applies when `runOnDeploy: true`.
+Local Flight source must exist and parse as Python. Cron values use five UTC fields. The default preview policy disables schedules. `waitForRun: success` applies when `runOnDeploy: true`.
 
 `chart` names a Mermaid file, the `chart.mmd` that `motherduck flight init --chart` writes, which MotherDuck shows as the Flight's run chart in the Flight Explainer. Run `motherduck flight guide --explainer` for its format. Like `motherduck flight push`, deploy sends the file when it is declared, an empty file clears the chart, and omitting `chart` leaves the live chart as it is. The file must exist inside the package.
 
@@ -232,6 +232,39 @@ Flight source must exist and parse as Python. Cron values use five UTC fields. T
 - A run always uses the owner's settings, secrets, and token, whoever starts it. The person who starts it can pass `config` values, so validate them in the Flight.
 - Someone with only a `run` grant can follow the runs they started, but cannot list the Flight's runs or read its logs. Restricted members cannot run Flights, even with a grant.
 - Grants apply in every target. Target overrides merge into `grants`, so set `roles: []`, `users: []`, and `organization: false` under `targets.preview` to keep previews private, as the example does for its role.
+
+### GitHub Flight sources
+
+Use `github` when a native MotherDuck Flight folder already lives in a repository connected to your organization through the MotherDuck GitHub App. Blueprints asks MotherDuck to read that folder at a **full commit SHA**. Changing the pin in your manifest deploys another version. A push to the source repository alone does not trigger Blueprints.
+
+Replace the sample repository and SHA below with a reviewed commit. Keep `deploy: false` until you have checked what will run under the target identity.
+
+```yaml
+resources:
+  flights:
+    load:
+      name: daily-load
+      deploy: false
+      github:
+        repository: acme/pipelines
+        commit: "0123456789abcdef0123456789abcdef01234567"
+        path: flights/daily
+        includeConfig: false
+        includeSchedule: false
+      targets:
+        preview:
+          name: daily-load-${target.branch_slug}
+```
+
+- **Source files.** Use `main.py` and `flight.metadata.json` from `motherduck flight init`. The folder can also contain `requirements.txt` and `chart.mmd`. Omitting either optional file clears its live counterpart on update. Omit `path` for the repository root. Branch names, tags and abbreviated SHAs fail validation.
+- **Identity.** The manifest supplies the Flight name. A metadata ID does not bind it. To switch an existing Flight to GitHub or change its folder, [bind the reviewed UUID and owner](adopt-existing-resources.md) on the stable target. An unbound name match must have the same repository and folder. Preview cleanup checks ownership and folder even if the commit has changed.
+- **Settings.** With `includeConfig: true`, MotherDuck reads `config`, `secret_names`, `access_token_name`, `max_runtime_sec` and `instance_type` from the metadata. Omitted config and secret names clear those fields on update. The other omitted settings stay unchanged. With the default `false`, existing settings stay in place and new Flights use service defaults. Review the code against the credentials it will inherit.
+- **Schedules.** With `includeSchedule: true`, MotherDuck applies `schedule_cron`. An empty string clears an active schedule. An omitted field leaves an existing schedule alone. The default `false` preserves existing schedules and creates unscheduled Flights. Previews always send `false` and refuse to update an already scheduled Flight.
+- **Manifest fields.** Keep `name`, `targets`, `deploy`, `grants`, `runOnDeploy` and `waitForRun` in Blueprints. Do not mix `github` with `source`, `requirements`, `chart`, `config`, `secrets`, `accessTokenName`, `maxRuntimeSec`, `instanceType`, `scheduleCron` or `manageSchedule`, including through target overrides.
+
+Use Blueprints 0.13.0 or later with `make install-deploy` or the current MotherDuck extension for DuckDB 2.0.1. Use Python 3.11+ for the action. Local validation checks the declaration offline. For enabled Flights, `plan` and `deploy` require the repository to appear in an active installation returned by `md_list_github_installations()`. The GitHub Actions checkout alone does not grant MotherDuck access.
+
+**Review the remote folder yourself.** MotherDuck reads and validates the folder only during deployment and may post a GitHub check. A missing file, unavailable commit or invalid setting can stop deployment after earlier resources have changed. Blueprints checks the returned identity and source before grants or a requested run. It never retries a failed sync automatically. Run `verify` to check the live name, repository, path, commit and declared grants. Verification does not reread GitHub or compare remote metadata settings. Use a single deployment owner and avoid competing syncs.
 
 ## Dives
 
@@ -273,7 +306,7 @@ resources:
 
 - `roles` and `users` name roles and MotherDuck usernames. `organization: true` grants every member of the organization, including its service accounts. MotherDuck matches names without regard to case.
 - `mode: additive` (the default) keeps grantees that are not declared. `mode: authoritative` revokes them, including grants made in the MotherDuck UI or with SQL.
-- MotherDuck makes a new Dive readable only by its owner, the deployment identity. Without `grants`, nobody else can open a Dive that Blueprints creates, and `plan` says so. Declare `organization: true` to share it with the organization, as the starter, the `new dive` scaffold, and the examples do in production. An organization that MotherDuck exempts from this default gets an organization grant on a new Dive instead. To restrict a Dive to the declared grantees there, use `mode: authoritative` without `organization: true`: deploy then revokes the organization grant, and `plan` says so. In additive mode an organization grant stays.
+- New Dives start private to the deployment identity in every organization. Without `grants`, nobody else can open a Dive that Blueprints creates. Declare `organization: true` to share it with the organization, as the starter and scaffold do in production. Existing grants remain in additive mode. Use `mode: authoritative` without `organization: true` to revoke a previous organization grant.
 - A Dive that already exists keeps its grants. Blueprints changes them only when the Dive declares `grants`.
 - `plan` reads the live grants and lists what deploy will grant and revoke. It stops before any write when a role does not exist and is not declared in the same run, or when a username is not in the organization.
 - A `read` grant on a Dive does not share its data or its Flights. Viewers also need `READ` on each share the Dive mounts (see share [`grants`](#shares)) and `run` on each Flight it starts (see Flight [`grants`](#flights)). Share them as widely as the Dive and no wider, as MotherDuck's Dive guide recommends:

@@ -265,6 +265,31 @@ class MockConnection:
                 (guide_id, str(guide["title"]), guide.get("topic")) for guide_id, guide in state["guides"].items()
             ])
 
+        if "MD_LIST_GITHUB_INSTALLATIONS()" in query:
+            return MockResult([(repo,) for repo in state.get("github_repositories", [])])
+        if "MD_GET_FLIGHT_VERSION(" in query:
+            flight_id = _string(query, r"flight_id := ")
+            flight = self._flight(state, flight_id)
+            return MockResult([(flight_id, 1, *flight.get("origin", [None, None, None]))])
+        if "MD_CREATE_FLIGHT_FROM_GITHUB(" in query or "MD_UPDATE_FLIGHT_FROM_GITHUB(" in query:
+            if "MD_CREATE_FLIGHT_FROM_GITHUB(" in query:
+                flight_id = self._new_id(state, 0)
+                state["flights"][flight_id] = {"owner": self._user(state)}
+            else:
+                flight_id = _string(query, r"flight_id := ")
+            flight = self._flight(state, flight_id)
+            repo, _, ref = _string(query, r"github := ").partition("@")
+            sha, _, path = ref.partition(":")
+            flight.update(name=_string(query, r"name := "), origin=[repo, path, sha])
+            if "include_schedule := true" in query:
+                flight["schedule"] = "0 6 * * *"
+            if state.get("drift_after_sync"):
+                flight["origin"][2] = "b" * 40
+            return MockResult([(
+                flight_id, flight["name"], repo, path, state.get("returned_sha", sha), flight.get("schedule"),
+            )])
+        if "md_information_schema.flight_usage" in query:
+            return MockResult([tuple(row) for row in state.get("usage", []) if row[0] in query])
         if "MD_CREATE_FLIGHT" in query:
             flight_id = self._new_id(state, 0)
             state["flights"][flight_id] = {
@@ -283,8 +308,8 @@ class MockConnection:
             flight["name"] = _string(query, r'"name" => ')
             return MockResult([])
         if "MD_RUN_FLIGHT" in query:
-            if '"config" =>' not in query or '"flight_id" =>' not in query:
-                raise Error("MD_RUN_FLIGHT must be called with named config and flight_id arguments")
+            if '"flight_id" =>' not in query:
+                raise Error("MD_RUN_FLIGHT must be called with a named flight_id argument")
             flight_id = _string(query, r'"flight_id" => ')
             self._flight(state, flight_id)
             state["runs"][flight_id] = int(state["runs"].get(flight_id, 0)) + 1
@@ -324,10 +349,7 @@ class MockConnection:
                 "status": "draft",
                 "owner": self._user(state),
             }
-            # Production starts new Dives private. An organization exempt from that gets an organization read grant.
-            state["dive_grantees"][dive_id] = (
-                [["fake org", "organization"]] if state.get("dive_organization_grant_by_default") else []
-            )
+            state["dive_grantees"][dive_id] = []
             return MockResult([(dive_id,)])
         if "MD_UPDATE_DIVE" in query:
             dive_id = _string(query, r"\(id = ")
@@ -420,6 +442,7 @@ class MockConnection:
     def _by_id(query: str, resource_id: str, resource: dict[str, Any], ids: dict[str, str]) -> MockResult:
         values = {
             **ids, "owner_name": resource.get("owner"), "status": resource.get("status"),
+            "current_version": 1, "flight_name": resource.get("name"), "schedule_cron": resource.get("schedule"),
             "access": resource.get("access", "user"),
         }
         return MockResult([tuple(values.get(column) for column in _select_columns(query))])

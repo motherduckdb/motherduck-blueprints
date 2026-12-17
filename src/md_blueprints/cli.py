@@ -32,6 +32,7 @@ COMMANDS: dict[str, str] = {
     "list": "Show local packages, manifest paths, declared resources and dependencies",
     "validate": "Validate all packages without contacting MotherDuck",
     "verify": "Check live resources against the rendered manifests (read-only)",
+    "flight-usage": "Show recorded runs and Flight hours for selected packages (read-only)",
     "render": "Print rendered package manifests as JSON",
     "dive-source": "Print the source path of a package's Dive",
     "changed": "List packages changed between two Git revisions",
@@ -49,7 +50,7 @@ COMMANDS: dict[str, str] = {
 COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Create packages", ("init", "new", "import", "guides")),
     ("Check locally, without contacting MotherDuck", ("list", "validate", "render", "changed", "dive-source")),
-    ("Read or change MotherDuck (needs the target's token)", ("plan", "deploy", "verify", "cleanup")),
+    ("Read or change MotherDuck (needs the target's token)", ("plan", "deploy", "verify", "flight-usage", "cleanup")),
     ("Maintain the repository", ("doctor", "check-updates", "upgrade", "sync-preview", "migrate", "install-cli")),
 )
 
@@ -207,6 +208,14 @@ def build_parser() -> _Parser:
     _target(sub, "prod, or preview with --branch")
     _branch(sub)
     _blueprints(sub)
+    _json(sub)
+
+    sub = command("flight-usage")
+    _root(sub)
+    _target(sub, "prod, or preview with --branch")
+    _branch(sub)
+    _blueprints(sub, "Only these packages, without dependency expansion (default: all)")
+    sub.add_argument("--days", type=int, default=7, help="Look back 1 to 365 days by run start time (default: 7)")
     _json(sub)
 
     sub = command("render")
@@ -593,6 +602,23 @@ def _verify(options: argparse.Namespace) -> None:
     )
 
 
+def _flight_usage(options: argparse.Namespace) -> None:
+    project, names = _project(options)
+    target = _resolve_target(options, "prod")
+    rows = Deployer(project).flight_usage(target=target, branch=options.branch, names=names, days=options.days)
+    if options.json:
+        print(json.dumps(rows, indent=2))
+    elif rows:
+        print("Package.Flight  Run ID  Start  End  Size  Trigger  Flight hours")
+        for row in rows:
+            print(
+                f"{row['blueprint']}.{row['key']}  {row['run_id']}  {row['start_time']}  {row['end_time']}  "
+                f"{row['flight_size']}  {row['trigger_type']}  {row['flight_hours']}"
+            )
+    else:
+        print(f"No recorded Flight runs found for the selection in the last {options.days} day(s).")
+
+
 def _cleanup(options: argparse.Namespace) -> None:
     if options.json and not options.dry_run:
         raise UsageError("cleanup --json requires --dry-run; cleanup itself prints a text log")
@@ -620,6 +646,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], None]] = {
     "list": _list_packages,
     "validate": _validate,
     "verify": _verify,
+    "flight-usage": _flight_usage,
     "render": _render,
     "dive-source": _dive_source,
     "changed": _changed,

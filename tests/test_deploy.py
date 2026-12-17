@@ -1528,3 +1528,15 @@ def test_preflight_stops_a_dive_whose_source_cannot_take_the_rendered_mounts(tmp
     # With no mounts nothing is written into the source, so both are deployed as before.
     preflight(bundled, [])
     preflight(both + component, [])
+
+
+@pytest.mark.parametrize("rows", [[], [(None,), (None,)]])
+def test_unreadable_share_is_not_a_confirmed_filter_reset(
+    monkeypatch: pytest.MonkeyPatch, rows: list[tuple[object, ...]],
+) -> None:
+    deployer = Deployer(Project(FIXTURES / "complex"))
+    monkeypatch.setattr(deployer, "_query_rows", lambda query: rows)
+    action, note = deployer._managed_share_plan({"name": "events", "includePattern": None})
+    assert action == "update" and "missing-share-filter-row" in note
+    monkeypatch.setattr(deployer, "_query_rows", lambda query: [(None,)])
+    assert deployer._managed_share_plan({"name": "events", "includePattern": None})[0] == "present"

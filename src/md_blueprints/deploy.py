@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import json5
 
@@ -26,6 +27,7 @@ from .project import (
     RenderedBlueprint,
     branch_slug,
     contains_branch_marker,
+    github_flight_source,
     legacy_branch_slug,
 )
 from .schema import ValidationError, breaking_change
@@ -190,8 +192,7 @@ REJECTED_TOKEN = re.compile(
 FLIGHT_RUN_START_GRACE_SECONDS = 120
 OBJECT_GRANT_PRIVILEGES = {"flight": "run", "dive": "read", "guide": "read"}
 NEW_DIVE_WITHOUT_GRANTS_NOTE = (
-    "no grants declared: MotherDuck makes a new Dive readable only by its owner, the deployment identity, "
-    "unless the organization still gives new Dives an organization grant. "
+    "no grants declared: MotherDuck makes a new Dive readable only by its owner, the deployment identity. "
     "Next: declare grants (for example organization: true) so other people can open it"
 )
 AUTHORITATIVE_NOTE = (
@@ -494,6 +495,7 @@ class PlanRecord:
     desired_status: str | None = None
     # Internal to verification. The JSON plan contract stays unchanged.
     access_issues: list[str] = field(default_factory=list)
+    source_issue: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -581,6 +583,10 @@ class PlanFormatter:
     def _escape_cell(value: object) -> str:
         return re.sub(r"\s+", " ", str(value).replace("|", "\\|")).strip()
 
+class ShareFilterLookupError(CommandError):
+    """The owned-share catalog did not identify one share."""
+
+
 class Deployer:
     def __init__(self, project: Project) -> None:
         self.project = project
@@ -609,6 +615,7 @@ class Deployer:
         self._prepare_live_command(target, "plan")
         self._preflight_rbac(rendered)
         self._preflight_flight_instance_types(rendered)
+        self._preflight_github_flights(rendered)
         records = self._build_deploy_plan(rendered)
         self._preflight_endorsements(records)
         return records
@@ -626,6 +633,62 @@ class Deployer:
         records = self._verify_rendered(rendered)
         self._verification_summary(records, names)
         return records
+
+    def flight_usage(
+        self, *, target: str, branch: str | None, names: list[str] | None, days: int,
+    ) -> list[dict[str, object]]:
+        """Report only explicitly selected Flights. Usage data can lag behind run status."""
+        if not 1 <= days <= 365:
+            raise ValidationError("--days must be between 1 and 365")
+        rendered = self.project.validated_targets([target], branch=branch)[target]
+        selected = [
+            (bp, key, flight) for bp in rendered if not names or bp.name in names
+            for key, flight in bp.flights.items() if flight.get("deploy") is not False or flight.get("id")
+        ]
+        if not selected:
+            return []
+        self._prepare_live_command(target, "flight-usage")
+        by_id: dict[str, tuple[str, str]] = {}
+        with self._catalog_snapshot():
+            for bp, key, flight in selected:
+                if flight.get("id"):
+                    record = self._bound_resource_record(bp, "flight", key, flight)
+                    if record.action == "error" or not record.id:
+                        raise ValidationError(f"{bp.name}.{key}: {record.notes}")
+                    flight_id = record.id
+                else:
+                    ids = self._list_flight_ids(str(flight["name"]))
+                    if len(ids) != 1:
+                        raise ValidationError(f"{bp.name}.{key}: expected one live Flight, found {len(ids)}")
+                    flight_id = ids[0]
+                if flight_id in by_id:
+                    raise ValidationError(f"Multiple resources match the same Flight id {flight_id}")
+                by_id[flight_id] = (bp.name, key)
+        ids_sql = ", ".join(f"{sql_string(flight_id)}::UUID" for flight_id in by_id)
+        try:
+            rows = self._query_rows(
+                "SELECT flight_id, run_id, start_time, end_time, flight_size, trigger_type, flight_hours "
+                f"FROM md_information_schema.flight_usage WHERE flight_id IN ({ids_sql}) "
+                f"AND start_time >= now() - INTERVAL '{days * 24} hours' AND start_time < now() "
+                "ORDER BY start_time DESC, run_id"
+            )
+        except CommandError as exc:
+            raise CommandError(
+                "Cannot read Flight usage. Check query history access and run make install-deploy "
+                f"or use a current MotherDuck extension for DuckDB 2.0.1. {exc}"
+            ) from exc
+        result: list[dict[str, object]] = []
+        for live_id, run_id, start, end, size, trigger, hours in rows:
+            flight_id = str(live_id)
+            if flight_id not in by_id:
+                raise CommandError("Flight usage returned an unrequested Flight")
+            package, key = by_id[flight_id]
+            result.append({
+                "blueprint": package, "key": key, "flight_id": flight_id, "run_id": str(run_id),
+                "start_time": str(start), "end_time": str(end) if end is not None else None,
+                "flight_size": size, "trigger_type": trigger, "flight_hours": float(str(hours)) if hours is not None else None,
+            })
+        return result
 
     @staticmethod
     def _verification_summary(records: list[PlanRecord], requested: list[str] | None = None) -> str:
@@ -678,6 +741,8 @@ class Deployer:
             before = baseline.get((record.blueprint, record.type, record.key))
             if before and before.id and record.type in {"flight", "dive", "guide"} and before.id != record.id:
                 problems.append(f"{label} changed identity: {before.id} -> {record.id}")
+            if record.source_issue:
+                problems.append(f"{label} {record.source_issue}")
             desired_status = record.desired_status
             if before and record.type == "dive" and desired_status is None:
                 desired_status = before.current_status or ("draft" if before.action == "create" else None)
@@ -712,6 +777,7 @@ class Deployer:
         self._prepare_live_command(target, "deploy")
         self._preflight_rbac(rendered)
         self._preflight_flight_instance_types(rendered)
+        self._preflight_github_flights(rendered)
         records = self._build_deploy_plan(rendered)
         self.ensure_plan_succeeds(records)
         self._preflight_endorsements(records)
@@ -1088,6 +1154,9 @@ class Deployer:
                     if problem := self._access_token_problem(token_name, f"{blueprint.name}.{key}"):
                         record.action = "error"
                         record.notes = problem
+                github = flight.get("github")
+                if isinstance(github, dict) and record.action in {"create", "update"}:
+                    self._plan_github_flight(record, github, bound=bool(flight.get("id")))
                 self._plan_object_grants(
                     record, flight.get("grants"), "flight", live_role_names | managed_role_names, org_users,
                 )
@@ -1347,8 +1416,17 @@ class Deployer:
                 if not ids:
                     records.append(self._cleanup_record(blueprint, "flight", key, name, "missing", False, None))
                 else:
+                    github = flight.get("github")
+                    if isinstance(github, dict) and len(ids) != 1:
+                        records.append(self._cleanup_record(
+                            blueprint, "flight", key, name, "error", True, None, "ambiguous GitHub Flight name",
+                        ))
+                        continue
                     for resource_id in ids:
-                        records.append(self._cleanup_record(blueprint, "flight", key, name, "delete", True, resource_id))
+                        record = self._cleanup_record(blueprint, "flight", key, name, "delete", True, resource_id)
+                        if isinstance(github, dict):
+                            self._check_github_origin(record, github, bound=False)
+                        records.append(record)
 
         for blueprint in dependency_safe:
             for key, share in blueprint.shares.items():
@@ -1842,14 +1920,123 @@ class Deployer:
             return ""
         return "\n".join([f"##### {title}", "", header, separator, *rows])
 
-    def _deploy_flight(self, flight: dict[str, object], target: str, plan: PlanRecord) -> str | None:
+    def _preflight_github_flights(self, rendered: list[RenderedBlueprint]) -> None:
+        requested = {
+            str(github["repository"]).lower()
+            for blueprint in rendered for flight in blueprint.flights.values()
+            if flight.get("deploy") is not False and isinstance(github := flight.get("github"), dict)
+        }
+        if not requested:
+            return
+        try:
+            rows = self._query_rows(
+                "SELECT repo.repo_full_name FROM (SELECT unnest(repositories) AS repo "
+                "FROM MD_LIST_GITHUB_INSTALLATIONS() WHERE status = 'active')"
+            )
+        except CommandError as exc:
+            raise CommandError(
+                "Cannot check GitHub access. Use make install-deploy or a current MotherDuck extension "
+                f"for DuckDB 2.0.1 and check permission to list GitHub installations. {exc}"
+            ) from exc
+        missing = requested - {str(row[0]).lower() for row in rows}
+        if missing:
+            raise ValidationError(
+                "No active MotherDuck GitHub App installation lists: " + ", ".join(sorted(missing))
+                + ". Check the organization's installation and repository access before deploying."
+            )
+
+    def _plan_github_flight(self, record: PlanRecord, github: dict[str, object], *, bound: bool) -> None:
+        source = github_flight_source(github)
+        parts = ["source, requirements and chart"]
+        if github.get("includeConfig"):
+            parts.append("config and secrets, token, timeout and size")
+        if github.get("includeSchedule"):
+            parts.append("schedule")
+        note = f"read {', '.join(parts)} from GitHub {source} at deploy time (folder contents not checked by plan)"
+        record.notes = "; ".join(filter(None, (record.notes, note)))
+        if record.id:
+            self._check_github_origin(record, github, bound=bound)
+
+    def _check_github_origin(self, record: PlanRecord, github: dict[str, object], *, bound: bool) -> None:
+        # Cleanup can remove a previous commit of the same preview, never an unrelated Flight.
+        flight_id = sql_string(record.id)
+        rows = self._query_rows(
+            "SELECT flight_id, flight_name, owner_name, current_version, schedule_cron "
+            f"FROM MD_GET_FLIGHT(flight_id := {flight_id}::UUID)"
+        )
+        if (
+            len(rows) != 1 or str(rows[0][0]) != record.id
+            or not rows[0][2] or rows[0][2] != self._sql("SELECT current_user")
+        ):
+            record.action = "error"
+            record.notes = "cannot confirm the GitHub Flight identity and owner"
+            return
+        _, name, _, version, cron = rows[0]
+        if self.target == "preview" and cron:
+            record.action = "error"
+            record.notes = "remove the existing preview Flight schedule before using a GitHub source"
+            return
+        if not str(version).isdecimal() or int(str(version)) < 1:
+            raise CommandError(f"Cannot determine the current version of Flight {record.id}")
+        origins = self._query_rows(
+            "SELECT flight_id, flight_version, origin.github.repo_full_name, origin.github.path, origin.github.commit_sha "
+            f"FROM MD_GET_FLIGHT_VERSION(flight_id := {flight_id}::UUID, version_number := {version}::UINTEGER)"
+        )
+        if len(origins) != 1 or str(origins[0][0]) != record.id or str(origins[0][1]) != str(version):
+            raise CommandError(f"Cannot confirm the origin of Flight {record.id} version {version}")
+        _, _, repo, path, sha = origins[0]
+        same_folder = str(repo).lower() == str(github["repository"]).lower() and path == github.get("path", "")
+        if not bound and (not same_folder or name != record.name):
+            record.action = "error"
+            record.notes = "name matches a different source or changed during lookup. Check the Flight before proceeding"
+        elif record.action != "delete" and (
+            not same_folder or str(sha).lower() != str(github["commit"]).lower() or name != record.name
+        ):
+            record.source_issue = f"live Flight name or origin differs from {github_flight_source(github)}"
+            record.notes += "; " + record.source_issue
+
+    def _sync_github_flight(self, name: str, github: dict[str, object], plan: PlanRecord) -> str:
+        # The service reads the immutable commit, writes the version and may post a check.
+        # Never retry this operation or follow it with an inline update (which drops origin).
+        args = [
+            f"github := {sql_string(github_flight_source(github))}",
+            f"name := {sql_string(name)}",
+            f"include_config := {str(bool(github.get('includeConfig'))).lower()}",
+            f"include_schedule := {str(bool(github.get('includeSchedule'))).lower()}",
+        ]
+        if plan.action == "update" and plan.id:
+            args.append(f"flight_id := {sql_string(plan.id)}::UUID")
+            function = "MD_UPDATE_FLIGHT_FROM_GITHUB"
+        elif plan.action == "create":
+            function = "MD_CREATE_FLIGHT_FROM_GITHUB"
+        else:
+            raise ValidationError(f"Cannot deploy GitHub Flight {name} with plan action {plan.action}")
+        rows = self._query_rows(
+            "SELECT flight_id, flight_name, github.repo_full_name, github.path, github.commit_sha, schedule_cron "
+            f"FROM {function}({', '.join(args)})"
+        )
+        if len(rows) == 1 and len(rows[0]) == 6:
+            flight_id, returned_name, repo, path, sha, cron = rows[0]
+            if (
+                returned_name == name and (not plan.id or str(flight_id) == plan.id)
+                and str(repo).lower() == str(github["repository"]).lower()
+                and path == github.get("path", "") and str(sha).lower() == str(github["commit"]).lower()
+                and (self.target != "preview" or not cron)
+            ):
+                try:
+                    return str(UUID(str(flight_id)))
+                except ValueError:
+                    pass
+        raise CommandError(
+            f"Could not confirm GitHub sync for Flight {name}. A write may have succeeded. "
+            "No grants or run attempted for this Flight. Inspect its version before retrying."
+        )
+
+    def _sync_local_flight(self, flight: dict[str, object], plan: PlanRecord, config_sql: str) -> str:
         name = str(flight["name"])
         name_sql = sql_string(name)
-        raw_config = flight.get("config", {})
-        config = {str(key): value for key, value in raw_config.items()} if isinstance(raw_config, dict) else {}
         raw_secrets = flight.get("secrets", [])
         secrets = list(raw_secrets) if isinstance(raw_secrets, list) else []
-        config_sql = sql_map(config)
         source_sql = f"(SELECT content FROM read_text({sql_string(flight['sourcePath'])}))"
         requirements_sql = f"(SELECT content FROM read_text({sql_string(flight['requirementsPath'])}))"
         schedule_cron = str(flight.get("scheduleCron", ""))
@@ -1904,6 +2091,20 @@ class Deployer:
         else:
             raise ValidationError(f"Cannot deploy Flight {name} with plan action {plan.action}")
 
+        return flight_id
+
+    def _deploy_flight(self, flight: dict[str, object], target: str, plan: PlanRecord) -> str | None:
+        name = str(flight["name"])
+        github = flight.get("github")
+        if isinstance(github, dict):
+            flight_id = self._sync_github_flight(name, github, plan)
+            run_config = ""  # Run with the deployed version's config.
+        else:
+            raw_config = flight.get("config", {})
+            config = {str(key): value for key, value in raw_config.items()} if isinstance(raw_config, dict) else {}
+            config_sql = sql_map(config)
+            flight_id = self._sync_local_flight(flight, plan, config_sql)
+            run_config = f'"config" => {config_sql}, '
         plan.id = flight_id
         grants = flight.get("grants")
         if isinstance(grants, dict):
@@ -1912,7 +2113,7 @@ class Deployer:
         if flight.get("runOnDeploy", False):
             print(f"  Starting flight run for '{name}'...", file=sys.stderr)
             submitted_run = self._sql(
-                f"SELECT run_number FROM MD_RUN_FLIGHT(\"config\" => {config_sql}, \"flight_id\" => '{flight_id}'::UUID);"
+                f"SELECT run_number FROM MD_RUN_FLIGHT({run_config}\"flight_id\" => '{flight_id}'::UUID);"
             ).strip()
             if not submitted_run.isdecimal() or int(submitted_run) < 1:
                 raise CommandError("Flight run was submitted but returned no valid run number. No retry was attempted.")
@@ -2421,9 +2622,6 @@ class Deployer:
             notes.append(f"will grant {privilege} to: {readable(additions)}")
         if revocations:
             notes.append(f"will revoke {privilege} from: {readable(revocations)}")
-        if kind == "dive" and object_id is None and authoritative and grants.get("organization") is not True:
-            # MotherDuck starts new Dives private, but an organization exempt from that still gets an organization grant.
-            notes.append("will revoke the organization read grant if MotherDuck gives the new Dive one")
         if not notes and object_id is None:
             return "; ".join(tail)
         return "; ".join([*(notes or [f"{privilege} grants already match"]), *tail])
@@ -2493,11 +2691,13 @@ class Deployer:
                     if revoked_roles or revoked_users:
                         changes.append(self._revocation_summary(revoked_roles, revoked_users))
                     notes.append(AUTHORITATIVE_NOTE)
-        except CommandError:
+        except CommandError as exc:
             fallback = [
                 "share is available", "include pattern and grants will be reconciled",
                 "current state could not be read at plan time",
             ]
+            if isinstance(exc, ShareFilterLookupError):
+                fallback.append(str(exc))
             grants = share.get("grants")
             if isinstance(grants, dict) and grants.get("mode") == "authoritative":
                 fallback.append(AUTHORITATIVE_NOTE)
@@ -2520,7 +2720,12 @@ class Deployer:
         rows = self._query_rows(
             f"SELECT include_pattern FROM MD_LIST_DATABASE_SHARES() WHERE name = {sql_string(name)}"
         )
-        if not rows or rows[0][0] is None:
+        if len(rows) != 1:
+            raise ShareFilterLookupError(
+                f"Expected one owned share named {name} when reading include_pattern, found {len(rows)}."
+                + breaking_change("missing-share-filter-row")
+            )
+        if rows[0][0] is None:
             return None
         value = rows[0][0]
         if not isinstance(value, (list, tuple)):

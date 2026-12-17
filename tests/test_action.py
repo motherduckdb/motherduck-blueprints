@@ -17,6 +17,8 @@ def test_action_defaults_to_validation() -> None:
     assert action["inputs"]["command"]["default"] == "validate"
     assert action["inputs"]["command"]["required"] is False
     assert action["inputs"]["verify-after-deploy"]["default"] == "true"
+    install = next(step for step in action["runs"]["steps"] if step.get("id") == "install")
+    assert 'flight-usage) extra="[deploy]"' in install["run"]
 
 
 @pytest.mark.parametrize("value,flag", [("true", "--verify"), ("false", "--skip-verification"), ("invalid", None)])

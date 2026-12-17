@@ -50,9 +50,10 @@ By default, preview and production use the same credentials. Only allow trusted 
 | Add Blueprints to an existing Git repository | [Generate support files separately](docs/setup-your-repository.md#add-blueprints-to-an-existing-repository) or [use the action directly](docs/github-action.md#validate-pull-requests). |
 | Build a new pipeline and dashboard | Run `make new-project revenue` in your project and edit `projects/revenue/`. [Compare package layouts](docs/repository-reference.md#supported-layouts). |
 | Build on the starter | [Weekly reporting](examples/pageviews-weekly-trends/README.md) · [Freshness checks](examples/data-freshness-monitor/README.md) · [Dataset Guide](examples/pageviews-guide/README.md) |
+| Use a Flight from a connected repository | [Pin its GitHub folder to a commit](docs/blueprint-yml-reference.md#github-flight-sources) and [inspect Flight hours by run](docs/repository-reference.md#flight-usage). |
 | Keep Terraform in charge of the platform | [Decide which tool manages each object and grant](docs/use-with-terraform.md). |
 | Fix a failed deployment | [Troubleshooting](docs/setup-your-repository.md#if-something-does-not-work) · [Check live state](docs/github-action.md#checks-before-and-after-deployment) |
-| Upgrade to 0.12.0 | [Review the upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0120). Verification now fails on missing or unreadable managed access. |
+| Upgrade to 0.13.0 | [Review the upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0130). Existing manifests can keep `schemaVersion: 1`. |
 
 ## Working with an agent
 
