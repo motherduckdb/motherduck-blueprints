@@ -15,6 +15,7 @@ Keep `schemaVersion: 1`. Follow the [upgrade checklist](docs/tooling-and-schema-
 - [Plan and export output](docs/breaking-changes.md#flight-and-dive-reporting) reflects private new Dives in every organization and optional Flight origin metadata. Imported Flights stay disabled.
 - **Breaking:** [Managed filter verification](docs/breaking-changes.md#missing-share-filter-row) distinguishes a missing share row from a confirmed filter reset.
 - The CLI installer recognizes equivalent paths to the installed binary, including a redundant directory separator.
+- The grouped help accepts Python 3.15's optional formatter. Workflow tests check the preview comment step's type under mypy 2.5.
 
 ## v0.12.0 - 2026-12-11
 

@@ -93,7 +93,8 @@ class _Parser(argparse.ArgumentParser):
 
 
 class _RootParser(_Parser):
-    def format_help(self) -> str:
+    # Python 3.15 accepts an optional formatter. The root command renders its own grouped help.
+    def format_help(self, formatter: argparse.HelpFormatter | None = None) -> str:
         width = max(len(name) for name in COMMANDS)
         lines = ["usage: md-blueprints <command> [options]", "", str(self.description), ""]
         for title, names in COMMAND_GROUPS:
