@@ -163,7 +163,7 @@ Run these in a project generated from the template. `make help` lists the availa
 
 ### List packages
 
-`make list` shows each discovered package in dependency order. In older projects without the shortcut, use `.venv/bin/md-blueprints list` after [upgrading the CLI](tooling-and-schema-versioning.md#upgrade-to-0140).
+`make list` shows each discovered package in dependency order. In older projects without the shortcut, use `.venv/bin/md-blueprints list` after [upgrading the CLI](tooling-and-schema-versioning.md#upgrade-to-0150).
 
 ```text
 wikipedia-pageviews-ingest  flights/wikipedia-pageviews-ingest/blueprint.yml

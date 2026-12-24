@@ -6,6 +6,10 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+## v0.15.0 - 2026-12-24
+
+Keep `schemaVersion: 1`. Follow the [upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0150). Run `make validate` before merging, because it is stricter in this release.
+
 - The local Dive preview uses `@motherduck/wasm-client` 2.0.1-r.1, which embeds DuckDB 2.0.1 as MotherDuck does, instead of 1.5.6-r.1. The preview no longer sets the client's `skipWelcomePack` option, which the new version ignores. Existing projects can [refresh the local preview](docs/tooling-and-schema-versioning.md#refresh-the-local-preview) to pick it up. Deployed Dives are not affected.
 - Deployment continues when MotherDuck reports that a Flight being created already exists, which happens when a slow create request is retried after it succeeded. Blueprints finds the Flight that the deployment identity owns, updates it and carries on. Before, the deployment failed and passed on a second run.
 - **Breaking:** [A Flight without an `id` matches only Flights that the deployment identity owns](docs/breaking-changes.md#flight-owned-by-someone-else). An admin identity could match a colleague's Flight with the same name. If only someone else's Flight has the name, `plan` and `deploy` stop before any write.
@@ -16,8 +20,9 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 - The starter Flight writes each load in 1 statement, so a failed run cannot remove rows without replacing them, and it loads an article listed twice only once. The starter and `ncs-field-recovery` Flights retry dropped connections and read timeouts, and stop on invalid JSON config instead of falling back to the production defaults. Existing projects keep their own copies.
 - In `pageviews-weekly-trends`, the previous week and the 4-week average follow the calendar, so a skipped week is never presented as the previous one, and a missing change is no longer shown in green.
 - `data-freshness-monitor` rejects limits that are not numbers, including `NaN`, which made a check always pass. The `ncs-field-recovery` Dive shows a dash instead of 0.0% when the produced share is unknown.
+- The action installs PyYAML 6.0.4 and packaging 26.4. The local Dive preview builds with Vite 8.4.5 and `@vitejs/plugin-react` 6.3.1.
 - Maintainers can create a release tag from GitHub with the **Cut Release** workflow, which checks the commit and waits for approval. Use it from sessions that cannot push tags, such as Claude Code cloud sessions.
-- The package and action pins are updated to 0.14.1.
+- The package and action pins are updated to 0.15.0.
 
 ## v0.14.0 - 2026-12-24
 
