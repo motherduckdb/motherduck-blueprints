@@ -7,7 +7,7 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@motherduck/wasm-client": "^1.5.6-r.1",
+    "@motherduck/wasm-client": "^2.0.1-r.1",
     "@tanstack/query-core": "5.101.4",
     "d3": "7.9.0",
     "lucide-react": "0.468.0",

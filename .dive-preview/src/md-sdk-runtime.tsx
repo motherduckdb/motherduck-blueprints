@@ -259,7 +259,7 @@ export function MotherDuckSDKProvider(
         conn = MDConnection.create({
           mdToken: token,
           useDuckDBWasmCOI: false,
-          ...(requiredDatabases.length > 0 && { attachMode: "single" as const, skipWelcomePack: true }),
+          ...(requiredDatabases.length > 0 && { attachMode: "single" as const }),
         });
         const connection = conn;
         // A blocked network or a failed worker never settles, so give up instead of spinning forever.
