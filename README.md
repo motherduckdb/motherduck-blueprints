@@ -54,7 +54,7 @@ By default, preview and production use the same credentials. Only allow trusted 
 | Update Flights on every push, deploy the rest with Blueprints | [Sync Flights from GitHub](docs/sync-flights-from-github.md). |
 | Keep Terraform in charge of the platform | [Decide which tool manages each object and grant](docs/use-with-terraform.md). |
 | Fix a failed deployment | [Troubleshooting](docs/setup-your-repository.md#if-something-does-not-work) · [Check live state](docs/github-action.md#checks-before-and-after-deployment) |
-| Upgrade to 0.14.0 | [Review the upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0140). Existing manifests can keep `schemaVersion: 1`. |
+| Upgrade to 0.15.0 | [Review the upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0150). Existing manifests can keep `schemaVersion: 1`. |
 
 ## Working with an agent
 

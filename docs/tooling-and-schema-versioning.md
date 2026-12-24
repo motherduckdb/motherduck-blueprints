@@ -2,12 +2,15 @@
 
 A project created from the template pins a version in its Makefile and GitHub workflows. New releases leave your repository unchanged until you update those pins. If you use the floating `@v0` reference, workflow changes arrive automatically. Check the version in your Makefile separately.
 
-## Upgrade to 0.14.0
+## Upgrade to 0.15.0
 
-**Start on a branch in your generated project.** Read the [release notes](https://github.com/motherduckdb/motherduck-blueprints/releases/tag/v0.14.0) and the [compatibility entries](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.14.0/docs/breaking-changes.md#v0140) newer than your current version. The copy of these docs in an older project can be out of date.
+**Start on a branch in your generated project.** Read the [release notes](https://github.com/motherduckdb/motherduck-blueprints/releases/tag/v0.15.0) and the [compatibility entries](https://github.com/motherduckdb/motherduck-blueprints/blob/v0.15.0/docs/breaking-changes.md#v0150) newer than your current version. The copy of these docs in an older project can be out of date.
 
 | Who is affected | What to do |
 | --- | --- |
+| Everyone | Run `make validate` on a branch first. It now rejects [schedules that MotherDuck refuses or that never run](breaking-changes.md#schedule-cron-never-runs) and [a name shared by a resource with an `id` and one without](breaking-changes.md#name-shared-with-bound-resource). |
+| Teams that deploy Flights with an organization admin's token | A Flight without an `id` [matches only Flights that the deployment identity owns](breaking-changes.md#flight-owned-by-someone-else). Run `plan` with that token before you merge. |
+| Projects with Dives | [Refresh the local preview](#refresh-the-local-preview) to run it on DuckDB 2.0.1. |
 | Teams that link Flights to GitHub in MotherDuck | `plan` and `deploy` now stop for a Flight with an active link. [Choose one deployment owner](breaking-changes.md#flight-github-link) for each Flight. |
 | Everyone upgrading from 0.12.0 | Keep `schemaVersion: 1` and existing local Flights. Review [share filter verification](breaking-changes.md#missing-share-filter-row) and [plan and export notes](breaking-changes.md#flight-and-dive-reporting). |
 | Teams opting into GitHub Flights or run usage | Use Python 3.11+ in Actions. Refresh the [editor schema](#compare-template-files) before adding [a GitHub source](blueprint-yml-reference.md#github-flight-sources). Usage requires query history permission only when requested. |
@@ -24,7 +27,7 @@ Run the following from the root of your project. The first command shows the cur
 ```bash
 grep '^CLI_VERSION' Makefile
 make cli
-.venv/bin/md-blueprints upgrade --to 0.14.0
+.venv/bin/md-blueprints upgrade --to 0.15.0
 ```
 
 Check the proposed workflow changes, including any new forwarding of `MOTHERDUCK_TOKEN`. **Changing the generated deploy workflow selects every package** for the PR preview and the push to `main`. Review schedules, `runOnDeploy`, grants and live data references before opening the PR. With staging, the push deploys staging and a published release promotes production.
@@ -32,14 +35,14 @@ Check the proposed workflow changes, including any new forwarding of `MOTHERDUCK
 ### 2. Update the pins and check the project
 
 ```bash
-make upgrade VERSION=0.14.0
+make upgrade VERSION=0.15.0
 make validate
 make doctor
 .venv/bin/md-blueprints list
 git diff -- Makefile .github/workflows
 ```
 
-`make upgrade` writes the pins. The next `make validate` installs the new CLI. Look for `tooling pins: aligned at 0.14.0` in the Doctor report and review any warnings. The CLI's `list` command works even when an older Makefile has no `make list` shortcut.
+`make upgrade` writes the pins. The next `make validate` installs the new CLI. Look for `tooling pins: aligned at 0.15.0` in the Doctor report and review any warnings. The CLI's `list` command works even when an older Makefile has no `make list` shortcut.
 
 If your project predates `make upgrade`, update `CLI_VERSION` and every Blueprints `uses:` reference to the same published version, preserving custom workflow settings. [Compare your files](#compare-template-files) before adding newer targets.
 
@@ -83,7 +86,7 @@ Run `make validate` again after integrating changes. Review `git status` and `gi
 | Component | How it gets its version |
 | --- | --- |
 | Blueprints CLI | The generated Makefile installs `md-blueprints` from the exact Git tag in `CLI_VERSION` into `.venv/`. |
-| Reusable workflows and direct action calls | Each `uses:` entry pins a release such as `motherduckdb/motherduck-blueprints@v0.14.1`. The action installs its own dependencies. |
+| Reusable workflows and direct action calls | Each `uses:` entry pins a release such as `motherduckdb/motherduck-blueprints@v0.15.0`. The action installs its own dependencies. |
 | Native MotherDuck CLI | `make install-deploy` installs the version tested with the current Blueprints release. `motherduck upgrade` updates it independently. |
 | Local Dive preview | `sync-preview` copies support files from the installed Blueprints package. The lockfile keeps the preview aligned with the [Dive runtime](repository-reference.md#dives). |
 
@@ -120,4 +123,4 @@ The current release supports schema version 1. Optional fields can be added with
 
 ## Update tooling together
 
-Use the [upgrade checklist](#upgrade-to-0140) to keep CLI, workflow and action pins aligned. Inspect the release diff before changing the project.
+Use the [upgrade checklist](#upgrade-to-0150) to keep CLI, workflow and action pins aligned. Inspect the release diff before changing the project.
