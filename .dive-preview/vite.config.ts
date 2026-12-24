@@ -24,7 +24,9 @@ function runtimeOnlyImports(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  // Only the local dev server needs credentials. Keep VITE_* values out of the smoke build.
+  envPrefix: command === "build" ? [] : "VITE_",
   plugins: [runtimeOnlyImports(), react()],
   resolve: {
     alias: {
@@ -44,4 +46,4 @@ export default defineConfig({
       allow: [path.resolve(import.meta.dirname, "..")],
     },
   },
-});
+}));

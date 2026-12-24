@@ -29,8 +29,10 @@ COMMANDS: dict[str, str] = {
     "install-cli": "Install the MotherDuck CLI version tested with this release",
     "new": "Scaffold a Flight, Dive, Guide, role, or project package",
     "import": "Discover existing Flights, Dives, and Guides (writes only with --write)",
+    "list": "Show local packages, manifest paths, declared resources and dependencies",
     "validate": "Validate all packages without contacting MotherDuck",
     "verify": "Check live resources against the rendered manifests (read-only)",
+    "flight-usage": "Show recorded runs and Flight hours for selected packages (read-only)",
     "render": "Print rendered package manifests as JSON",
     "dive-source": "Print the source path of a package's Dive",
     "changed": "List packages changed between two Git revisions",
@@ -47,13 +49,14 @@ COMMANDS: dict[str, str] = {
 # Order and grouping of the commands in `md-blueprints --help`.
 COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Create packages", ("init", "new", "import", "guides")),
-    ("Check locally, without contacting MotherDuck", ("validate", "render", "changed", "dive-source")),
-    ("Read or change MotherDuck (needs the target's token)", ("plan", "deploy", "verify", "cleanup")),
+    ("Check locally, without contacting MotherDuck", ("list", "validate", "render", "changed", "dive-source")),
+    ("Read or change MotherDuck (needs the target's token)", ("plan", "deploy", "verify", "flight-usage", "cleanup")),
     ("Maintain the repository", ("doctor", "check-updates", "upgrade", "sync-preview", "migrate", "install-cli")),
 )
 
 HELP_EXAMPLES = """\
 Typical workflow:
+  md-blueprints list                                   find packages and their dependencies
   md-blueprints new project revenue                    scaffold a Flight, share, and Dive
   md-blueprints validate                               check every package offline
   md-blueprints plan --branch my-change                preview what a pull request would deploy
@@ -90,7 +93,8 @@ class _Parser(argparse.ArgumentParser):
 
 
 class _RootParser(_Parser):
-    def format_help(self) -> str:
+    # Python 3.15 accepts an optional formatter. The root command renders its own grouped help.
+    def format_help(self, formatter: argparse.HelpFormatter | None = None) -> str:
         width = max(len(name) for name in COMMANDS)
         lines = ["usage: md-blueprints <command> [options]", "", str(self.description), ""]
         for title, names in COMMAND_GROUPS:
@@ -190,6 +194,10 @@ def build_parser() -> _Parser:
     sub.add_argument("--dry-run", action="store_true", help="Report only, even when --write is passed")
     sub.add_argument("--snapshot", metavar="PATH", help="Read resources from a local JSON snapshot instead of MotherDuck")
 
+    sub = command("list")
+    _root(sub)
+    _json(sub, "Print package names, paths, resource keys and direct dependencies as JSON")
+
     sub = command("validate")
     _root(sub)
     _target(sub, "every target")
@@ -201,6 +209,14 @@ def build_parser() -> _Parser:
     _target(sub, "prod, or preview with --branch")
     _branch(sub)
     _blueprints(sub)
+    _json(sub)
+
+    sub = command("flight-usage")
+    _root(sub)
+    _target(sub, "prod, or preview with --branch")
+    _branch(sub)
+    _blueprints(sub, "Only these packages, without dependency expansion (default: all)")
+    sub.add_argument("--days", type=int, default=7, help="Look back 1 to 365 days by run start time (default: 7)")
     _json(sub)
 
     sub = command("render")
@@ -280,6 +296,9 @@ def _hoist_command(argv: list[str]) -> list[str]:
     if not argv or not argv[0].startswith("-") or argv[0] in {"--version", "-h", "--help"}:
         return argv
     for index, token in enumerate(argv):
+        # A repository or branch can itself be named after a command (e.g. --root list).
+        if index and argv[index - 1] in {"--root", "--branch", "--blueprints", "--base", "--head"}:
+            continue
         if token in COMMANDS:
             return [token, *argv[:index], *argv[index + 1:]]
     return argv
@@ -452,6 +471,33 @@ def _project(options: argparse.Namespace) -> tuple[Project, list[str] | None]:
     return project, names
 
 
+def _list_packages(options: argparse.Namespace) -> None:
+    """Describe declarations without rendering config or reading a live account."""
+    project = Project(options.root)
+    packages = {bp.name: bp for bp in project.blueprints}
+    rows = []
+    for name in project.all_blueprint_names():
+        blueprint = packages[name]
+        groups = blueprint.raw["resources"]
+        assert isinstance(groups, dict)
+        resources = sorted(
+            f"{group}.{key}" for group, values in groups.items() if isinstance(values, dict) for key in values
+        )
+        manifest = blueprint.path.relative_to(project.root).as_posix()
+        dependencies = sorted(project.dependencies[name])
+        if options.json:
+            rows.append({"name": name, "manifest": manifest, "resources": resources, "depends_on": dependencies})
+        else:
+            print(f"{name}  {manifest}")
+            print(f"  Declares: {', '.join(resources) or 'no resources'}")
+            if dependencies:
+                print(f"  Depends on: {', '.join(dependencies)}")
+    if options.json:
+        print(json.dumps(rows, indent=2))
+    elif not packages:
+        print("No packages found. Check include in motherduck.yml or run make new-project revenue.")
+
+
 def _validate(options: argparse.Namespace) -> None:
     project, _ = _project(options)
     targets = [options.target] if options.target else project.target_names()
@@ -460,8 +506,8 @@ def _validate(options: argparse.Namespace) -> None:
             f"warning: --branch only scopes preview resources and is ignored for target {options.target!r}",
             file=sys.stderr,
         )
-    project.validate(targets=targets, branch=options.branch)
-    for warning in validation_warnings(project):
+    rendered = project.validated_targets(targets, branch=options.branch, allow_placeholder=True)
+    for warning in validation_warnings(project, rendered, targets=targets):
         print(f"warning: {warning}", file=sys.stderr)
     print(f"Validation passed for {len(project.all_blueprint_names())} blueprint(s).")
 
@@ -469,10 +515,9 @@ def _validate(options: argparse.Namespace) -> None:
 def _render(options: argparse.Namespace) -> None:
     project, names = _project(options)
     target = _resolve_target(options, "prod")
-    project.validate(targets=[target], branch=options.branch)
-    expanded_names = project.deployment_blueprint_names(target, names)
-    rendered = project.render_all(target, branch=options.branch, names=expanded_names)
-    print(json.dumps([blueprint.to_dict() for blueprint in rendered], indent=2))
+    rendered = project.validated_targets([target], branch=options.branch)[target]
+    selected = set(project.deployment_blueprint_names(target, names))
+    print(json.dumps([bp.to_dict() for bp in rendered if bp.name in selected], indent=2))
 
 
 def _dive_source(options: argparse.Namespace) -> None:
@@ -487,9 +532,8 @@ def _dive_source(options: argparse.Namespace) -> None:
             f"Packages with a Dive: {', '.join(sorted(with_dives)) or 'none'}"
         )
     project, _ = _project(options)
-    project.validate(targets=["prod"])
-    rendered = project.render_all("prod", names=names)
-    dives = rendered[0].dives
+    rendered = project.validated_targets(["prod"])["prod"]
+    dives = next(bp.dives for bp in rendered if bp.name == names[0])
     if options.dive:
         if options.dive not in dives:
             raise ValidationError(
@@ -499,7 +543,7 @@ def _dive_source(options: argparse.Namespace) -> None:
     elif len(dives) == 1:
         selected_dive = next(iter(dives.values()))
     elif not dives:
-        with_dives = [blueprint.name for blueprint in project.render_all("prod") if blueprint.dives]
+        with_dives = [blueprint.name for blueprint in rendered if blueprint.dives]
         raise ValidationError(
             f"Blueprint {names[0]!r} does not declare a Dive. "
             f"Packages with a Dive: {', '.join(with_dives) or 'none'}"
@@ -559,6 +603,23 @@ def _verify(options: argparse.Namespace) -> None:
     )
 
 
+def _flight_usage(options: argparse.Namespace) -> None:
+    project, names = _project(options)
+    target = _resolve_target(options, "prod")
+    rows = Deployer(project).flight_usage(target=target, branch=options.branch, names=names, days=options.days)
+    if options.json:
+        print(json.dumps(rows, indent=2))
+    elif rows:
+        print("Package.Flight  Run ID  Start  End  Size  Trigger  Flight hours")
+        for row in rows:
+            print(
+                f"{row['blueprint']}.{row['key']}  {row['run_id']}  {row['start_time']}  {row['end_time']}  "
+                f"{row['flight_size']}  {row['trigger_type']}  {row['flight_hours']}"
+            )
+    else:
+        print(f"No recorded Flight runs found for the selection in the last {options.days} day(s).")
+
+
 def _cleanup(options: argparse.Namespace) -> None:
     if options.json and not options.dry_run:
         raise UsageError("cleanup --json requires --dry-run; cleanup itself prints a text log")
@@ -583,8 +644,10 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], None]] = {
     "install-cli": _install_cli,
     "new": _new,
     "import": _import,
+    "list": _list_packages,
     "validate": _validate,
     "verify": _verify,
+    "flight-usage": _flight_usage,
     "render": _render,
     "dive-source": _dive_source,
     "changed": _changed,

@@ -15,7 +15,7 @@ from . import __version__
 from .assets import schema_root
 from .diagnostics import validation_warnings
 from .init import PREVIEW_ROOT, preview_drift
-from .project import CommandError, Project
+from .project import CommandError, Project, RenderedBlueprint
 from .schema import LATEST_SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, ValidationError
 from .tls import ssl_context
 
@@ -130,7 +130,7 @@ def run_doctor(
 
     try:
         project = Project(root)
-        project.validate()
+        rendered = project.validated_targets(allow_placeholder=True)
     except (ValidationError, CommandError) as exc:
         lines.append(f"validation: failed ({exc})")
         emit_lines(lines, output_format=output_format)
@@ -151,13 +151,13 @@ def run_doctor(
             "validation: passed",
         ]
     )
-    for warning in validation_warnings(project):
+    for warning in validation_warnings(project, rendered):
         lines.append(f"warning: {warning}")
 
     for warning in project.deployment_warnings():
         lines.append(f"warning: {warning}")
 
-    authoritative = authoritative_resources(project)
+    authoritative = authoritative_resources(rendered)
     if authoritative:
         lines.append(
             "warning: mode: authoritative revokes role members, included roles, share grants, Flight run "
@@ -274,12 +274,11 @@ def run_doctor(
         raise ValidationError("Project schema is supported but not latest; run md-blueprints migrate --to latest")
 
 
-def authoritative_resources(project: Project) -> list[str]:
+def authoritative_resources(by_target: dict[str, list[RenderedBlueprint]]) -> list[str]:
     """Roles and grants rendered with mode: authoritative for any target."""
     found: set[str] = set()
-    for target in project.target_names():
-        branch = "feature/doctor" if target == "preview" else None
-        for blueprint in project.render_all(target, branch=branch):
+    for rendered in by_target.values():
+        for blueprint in rendered:
             for key, role in blueprint.roles.items():
                 if role.get("mode") == "authoritative" and role.get("deploy", True):
                     found.add(f"{blueprint.name} roles.{key}")

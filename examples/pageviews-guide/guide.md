@@ -20,7 +20,7 @@ One row per project, article, access method, agent type, and day.
 | Column | Meaning |
 | --- | --- |
 | `project` | Wikipedia site, for example `en.wikipedia.org`. |
-| `article` | Article title as it appears in the URL, with underscores for spaces. |
+| `article` | Article title as written in the Flight's `articles` config. |
 | `access` | `all-access`, `desktop`, `mobile-app`, or `mobile-web`. The default load holds `all-access` only. |
 | `agent` | `user`, `spider`, `automated`, or `all-agents`. The default load holds `user` only. |
 | `granularity` | Always `daily`. |

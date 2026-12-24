@@ -12,9 +12,10 @@ import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import json5
 
@@ -26,12 +27,15 @@ from .project import (
     RenderedBlueprint,
     branch_slug,
     contains_branch_marker,
+    github_flight_source,
     legacy_branch_slug,
 )
 from .schema import ValidationError, breaking_change
 from .motherduck_cli import query_rows as cli_query_rows, sql_backend
 from .tls import ssl_context
 
+FLIGHT_CREATE_LOOKUP_ATTEMPTS = 7
+FLIGHT_CREATE_LOOKUP_SLEEP_SECONDS = 5
 # MD_CREATE_FLIGHT and MD_UPDATE_FLIGHT accept instance_type from this client release.
 FLIGHT_INSTANCE_TYPE_MIN_DUCKDB = (1, 5, 6)
 
@@ -187,11 +191,12 @@ REJECTED_TOKEN = re.compile(
     r"|invalid personal access token",
     re.IGNORECASE,
 )
+# DuckDB's wording on a MotherDuck extension older than release v2.0.1-2026-12-565, which has no github_link.
+GITHUB_LINK_UNAVAILABLE = re.compile(r'Referenced (?:table|column) "github_link" not found', re.IGNORECASE)
 FLIGHT_RUN_START_GRACE_SECONDS = 120
 OBJECT_GRANT_PRIVILEGES = {"flight": "run", "dive": "read", "guide": "read"}
 NEW_DIVE_WITHOUT_GRANTS_NOTE = (
-    "no grants declared: MotherDuck makes a new Dive readable only by its owner, the deployment identity, "
-    "unless the organization still gives new Dives an organization grant. "
+    "no grants declared: MotherDuck makes a new Dive readable only by its owner, the deployment identity. "
     "Next: declare grants (for example organization: true) so other people can open it"
 )
 AUTHORITATIVE_NOTE = (
@@ -493,7 +498,8 @@ class PlanRecord:
     current_status: str | None = None
     desired_status: str | None = None
     # Internal to verification. The JSON plan contract stays unchanged.
-    grant_drift: str = ""
+    access_issues: list[str] = field(default_factory=list)
+    source_issue: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -581,6 +587,10 @@ class PlanFormatter:
     def _escape_cell(value: object) -> str:
         return re.sub(r"\s+", " ", str(value).replace("|", "\\|")).strip()
 
+class ShareFilterLookupError(CommandError):
+    """The owned-share catalog did not identify one share."""
+
+
 class Deployer:
     def __init__(self, project: Project) -> None:
         self.project = project
@@ -593,8 +603,9 @@ class Deployer:
         # Access token name -> (never/expired/soon/later, expire_at), read once per command.
         # None until read; False when the list could not be read.
         self._access_tokens: dict[str, tuple[str, str]] | bool | None = None
-        # verify is read-only; an expiring token is a deploy concern, not a verification failure.
-        self._check_access_tokens = True
+        # verify is read-only; an expiring token or a GitHub link that blocks edits is a deploy concern, not a
+        # verification failure.
+        self._check_deploy_blockers = True
         self._warned_tokens: set[str] = set()
         self._guide_sharing_owner: str | None = None
         self.rendered_by_name: dict[str, RenderedBlueprint] = {}
@@ -609,6 +620,7 @@ class Deployer:
         self._prepare_live_command(target, "plan")
         self._preflight_rbac(rendered)
         self._preflight_flight_instance_types(rendered)
+        self._preflight_github_flights(rendered)
         records = self._build_deploy_plan(rendered)
         self._preflight_endorsements(records)
         return records
@@ -622,10 +634,66 @@ class Deployer:
                     resource["deploy"] = True
         self._prepare_live_command(target, "verify")
         self._preflight_rbac(rendered)
-        self._check_access_tokens = False
+        self._check_deploy_blockers = False
         records = self._verify_rendered(rendered)
         self._verification_summary(records, names)
         return records
+
+    def flight_usage(
+        self, *, target: str, branch: str | None, names: list[str] | None, days: int,
+    ) -> list[dict[str, object]]:
+        """Report only explicitly selected Flights. Usage data can lag behind run status."""
+        if not 1 <= days <= 365:
+            raise ValidationError("--days must be between 1 and 365")
+        rendered = self.project.validated_targets([target], branch=branch)[target]
+        selected = [
+            (bp, key, flight) for bp in rendered if not names or bp.name in names
+            for key, flight in bp.flights.items() if flight.get("deploy") is not False or flight.get("id")
+        ]
+        if not selected:
+            return []
+        self._prepare_live_command(target, "flight-usage")
+        by_id: dict[str, tuple[str, str]] = {}
+        with self._catalog_snapshot():
+            for bp, key, flight in selected:
+                if flight.get("id"):
+                    record = self._bound_resource_record(bp, "flight", key, flight)
+                    if record.action == "error" or not record.id:
+                        raise ValidationError(f"{bp.name}.{key}: {record.notes}")
+                    flight_id = record.id
+                else:
+                    ids = self._list_flight_ids(str(flight["name"]))
+                    if len(ids) != 1:
+                        raise ValidationError(f"{bp.name}.{key}: expected one live Flight, found {len(ids)}")
+                    flight_id = ids[0]
+                if flight_id in by_id:
+                    raise ValidationError(f"Multiple resources match the same Flight id {flight_id}")
+                by_id[flight_id] = (bp.name, key)
+        ids_sql = ", ".join(f"{sql_string(flight_id)}::UUID" for flight_id in by_id)
+        try:
+            rows = self._query_rows(
+                "SELECT flight_id, run_id, start_time, end_time, flight_size, trigger_type, flight_hours "
+                f"FROM md_information_schema.flight_usage WHERE flight_id IN ({ids_sql}) "
+                f"AND start_time >= now() - INTERVAL '{days * 24} hours' AND start_time < now() "
+                "ORDER BY start_time DESC, run_id"
+            )
+        except CommandError as exc:
+            raise CommandError(
+                "Cannot read Flight usage. Check query history access and run make install-deploy "
+                f"or use a current MotherDuck extension for DuckDB 2.0.1. {exc}"
+            ) from exc
+        result: list[dict[str, object]] = []
+        for live_id, run_id, start, end, size, trigger, hours in rows:
+            flight_id = str(live_id)
+            if flight_id not in by_id:
+                raise CommandError("Flight usage returned an unrequested Flight")
+            package, key = by_id[flight_id]
+            result.append({
+                "blueprint": package, "key": key, "flight_id": flight_id, "run_id": str(run_id),
+                "start_time": str(start), "end_time": str(end) if end is not None else None,
+                "flight_size": size, "trigger_type": trigger, "flight_hours": float(str(hours)) if hours is not None else None,
+            })
+        return result
 
     @staticmethod
     def _verification_summary(records: list[PlanRecord], requested: list[str] | None = None) -> str:
@@ -659,11 +727,12 @@ class Deployer:
         self, rendered: list[RenderedBlueprint], expected: list[PlanRecord] | None = None,
     ) -> list[PlanRecord]:
         actual = self._build_deploy_plan(rendered)
-        self.ensure_plan_succeeds(actual)
+        self.ensure_plan_succeeds(actual, verification=True)
         baseline = self._index_by_resource(expected or [])
         observed = self._index_by_resource(actual)
         # Report every mismatch at once, so one run shows everything that needs attention.
         problems: list[str] = []
+        access_problems: list[str] = []
         for key, previous in baseline.items():
             if previous.action not in {"validated_only", "skipped"} and key not in observed:
                 problems.append(f"Verification omitted resource {'.'.join(key)}")
@@ -677,13 +746,19 @@ class Deployer:
             before = baseline.get((record.blueprint, record.type, record.key))
             if before and before.id and record.type in {"flight", "dive", "guide"} and before.id != record.id:
                 problems.append(f"{label} changed identity: {before.id} -> {record.id}")
+            if record.source_issue:
+                problems.append(f"{label} {record.source_issue}")
             desired_status = record.desired_status
             if before and record.type == "dive" and desired_status is None:
                 desired_status = before.current_status or ("draft" if before.action == "create" else None)
             if desired_status and record.current_status != desired_status:
                 problems.append(f"{record.blueprint}.{record.key} status is {record.current_status}, expected {desired_status}")
-            if record.grant_drift:
-                problems.append(f"{label} grants differ from the manifest: {record.grant_drift}")
+            access_problems.extend(f"{label} {issue}" for issue in record.access_issues)
+            # Managed shares alone use "update" for a pending policy change or
+            # unreadable state. Other resource types also use it for a match.
+            if record.type == "share" and record.action == "update":
+                access_problems.append(f"{label} could not confirm the share policy: {record.notes}")
+        problems.extend(access_problems)
         if problems:
             checked = sum(record.action not in {"validated_only", "skipped"} for record in actual)
             raise ValidationError(
@@ -691,6 +766,7 @@ class Deployer:
                 f"across {PlanFormatter._count(checked, 'checked resource')}:\n"
                 + "\n".join(f"- {problem}" for problem in problems)
                 + "\nNext: run plan for the same target to see what deploy would change, then deploy or update the manifests."
+                + (breaking_change("verify-managed-access") if access_problems else "")
             )
         return [
             replace(record, action="verified", notes="live identity and dependencies verified")
@@ -706,6 +782,7 @@ class Deployer:
         self._prepare_live_command(target, "deploy")
         self._preflight_rbac(rendered)
         self._preflight_flight_instance_types(rendered)
+        self._preflight_github_flights(rendered)
         records = self._build_deploy_plan(rendered)
         self.ensure_plan_succeeds(records)
         self._preflight_endorsements(records)
@@ -837,7 +914,7 @@ class Deployer:
         self.ensure_plan_succeeds(records)
         self._apply_cleanup_plan(records)
 
-    def ensure_plan_succeeds(self, records: list[PlanRecord]) -> None:
+    def ensure_plan_succeeds(self, records: list[PlanRecord], *, verification: bool = False) -> None:
         identities: set[tuple[str, str]] = set()
         for record in records:
             if record.id and record.action == "update":
@@ -850,6 +927,11 @@ class Deployer:
             return
         # One line per resource, so several problems stay readable in logs and the job summary.
         details = "\n".join(f"- {record.blueprint}.{record.type}.{record.key}: {record.notes}" for record in errors)
+        if verification:
+            raise ValidationError(
+                f"Verification could not check {PlanFormatter._count(len(errors), 'resource')}:\n{details}"
+                + breaking_change("verify-managed-access")
+            )
         raise ValidationError(
             f"Plan contains errors: {PlanFormatter._count(len(errors), 'resource')} cannot be applied, so nothing "
             f"was changed.\n{details}"
@@ -861,13 +943,10 @@ class Deployer:
         branch: str | None,
         names: list[str] | None,
     ) -> list[RenderedBlueprint]:
-        self.project.validate(targets=[target], branch=branch)
+        rendered = self.project.validated_targets([target], branch=branch)[target]
         self.target = target
         expanded_names = set(self.project.deployment_blueprint_names(target, names))
-        self.rendered_by_name = {
-            blueprint.name: blueprint
-            for blueprint in self.project.render_all(target, branch=branch)
-        }
+        self.rendered_by_name = {blueprint.name: blueprint for blueprint in rendered}
         return [blueprint for name, blueprint in self.rendered_by_name.items() if name in expanded_names]
 
     def _prepare_live_command(self, target: str, operation: str) -> None:
@@ -935,6 +1014,15 @@ class Deployer:
         self.rendered_by_name.update({blueprint.name: blueprint for blueprint in rendered})
         records: list[PlanRecord] = []
         selected_names = {blueprint.name for blueprint in rendered}
+        # Producers and their consumers must see the same URL (including a missing
+        # share) in one read-only plan. Polling, writes and postchecks read afresh.
+        urls: dict[str, str] = {}
+
+        def share_url(name: str) -> str:
+            if name not in urls:
+                urls[name] = self._find_share_url(name)
+            return urls[name]
+
         managed_role_names = {
             str(role["name"])
             for blueprint in rendered
@@ -1064,20 +1152,35 @@ class Deployer:
                         ids=self._list_flight_ids(str(flight["name"])),
                         duplicate_note="duplicate Flight name; expected 0 or 1",
                     )
+                    if (
+                        self._check_deploy_blockers and record.action == "update"
+                        and not self._list_owned_flight_ids(record.name)
+                    ):
+                        record.action = "error"
+                        record.notes = (
+                            "a Flight with this name belongs to another owner, and only its creator can update it. "
+                            "Next: deploy with that identity, or rename or delete the other Flight"
+                            + breaking_change("flight-owned-by-someone-else")
+                        )
                 if (
-                    self._check_access_tokens and record.action in {"create", "update"}
+                    self._check_deploy_blockers and record.action in {"create", "update"}
                     and (token_name := str(flight.get("accessTokenName", "")))
                 ):
                     if problem := self._access_token_problem(token_name, f"{blueprint.name}.{key}"):
                         record.action = "error"
                         record.notes = problem
+                github = flight.get("github")
+                if isinstance(github, dict) and record.action in {"create", "update"}:
+                    self._plan_github_flight(record, github, bound=bool(flight.get("id")))
+                if self._check_deploy_blockers and record.action == "update":
+                    self._check_github_link(record)
                 self._plan_object_grants(
                     record, flight.get("grants"), "flight", live_role_names | managed_role_names, org_users,
                 )
                 records.append(record)
 
             for key, share in blueprint.shares.items():
-                url = self._find_share_url(str(share["name"]))
+                url = share_url(str(share["name"]))
                 grants = share.get("grants")
                 desired_grant_roles = (
                     {str(value) for value in grants.get("roles", [])}
@@ -1136,7 +1239,7 @@ class Deployer:
                 share_name = str(input_value["name"])
                 producer = str(input_value["blueprint"])
                 output = str(input_value["output"])
-                url = self._find_share_url(share_name)
+                url = share_url(share_name)
                 producer_selected = producer in selected_names
                 if url:
                     action = "present"
@@ -1330,8 +1433,17 @@ class Deployer:
                 if not ids:
                     records.append(self._cleanup_record(blueprint, "flight", key, name, "missing", False, None))
                 else:
+                    github = flight.get("github")
+                    if isinstance(github, dict) and len(ids) != 1:
+                        records.append(self._cleanup_record(
+                            blueprint, "flight", key, name, "error", True, None, "ambiguous GitHub Flight name",
+                        ))
+                        continue
                     for resource_id in ids:
-                        records.append(self._cleanup_record(blueprint, "flight", key, name, "delete", True, resource_id))
+                        record = self._cleanup_record(blueprint, "flight", key, name, "delete", True, resource_id)
+                        if isinstance(github, dict):
+                            self._check_github_origin(record, github, bound=False)
+                        records.append(record)
 
         for blueprint in dependency_safe:
             for key, share in blueprint.shares.items():
@@ -1606,23 +1718,30 @@ class Deployer:
         if record.action != "update" or not record.id:
             return record
         owner = self._guide_sharing_owner if self._shares_guide(guide) else None
-        if owner is None and guide.get("access") == "organization":
-            return record
         try:
             rows = self._query_rows(f"SELECT access, owner_name FROM MD_GET_GUIDE(id := {sql_string(record.id)}::UUID)")
         except CommandError:
             if owner is not None:
                 raise
-            return record
-        if owner is not None and (len(rows) != 1 or rows[0][1] != owner):
+            rows = []
+        if owner is not None and (len(rows) != 1 or len(rows[0]) < 2 or rows[0][1] != owner):
             record.action = "error"
             record.notes = "Builders can share only Guides they own. Use the Guide owner's deployment identity"
-        elif rows and rows[0] and rows[0][0] == "organization" and guide.get("access", "user") == "user":
-            note = (
-                "deploy removes organization access. Named grants are separate. "
-                "Set access: organization to keep it shared"
-            )
-            record.notes = f"{record.notes}; {note}" if record.notes else note
+            return record
+        desired = guide.get("access", "user")
+        live = rows[0][0] if len(rows) == 1 and rows[0] else None
+        if live != desired:
+            record.access_issues.append(f"access is {live or 'unknown'}, expected {desired}")
+            if live == "organization":
+                note = (
+                    "deploy removes organization access. Named grants are separate. "
+                    "Set access: organization to keep it shared"
+                )
+            elif live == "user":
+                note = "deploy shares this Guide with the organization"
+            else:
+                note = "could not read live Guide access"
+            record.notes = "; ".join(part for part in (record.notes, note) if part)
         return record
 
     def _guide_reference_plan_error(
@@ -1818,14 +1937,157 @@ class Deployer:
             return ""
         return "\n".join([f"##### {title}", "", header, separator, *rows])
 
-    def _deploy_flight(self, flight: dict[str, object], target: str, plan: PlanRecord) -> str | None:
+    def _preflight_github_flights(self, rendered: list[RenderedBlueprint]) -> None:
+        requested = {
+            str(github["repository"]).lower()
+            for blueprint in rendered for flight in blueprint.flights.values()
+            if flight.get("deploy") is not False and isinstance(github := flight.get("github"), dict)
+        }
+        if not requested:
+            return
+        try:
+            rows = self._query_rows(
+                "SELECT repo.repo_full_name FROM (SELECT unnest(repositories) AS repo "
+                "FROM MD_LIST_GITHUB_INSTALLATIONS() WHERE status = 'active')"
+            )
+        except CommandError as exc:
+            raise CommandError(
+                "Cannot check GitHub access. Use make install-deploy or a current MotherDuck extension "
+                f"for DuckDB 2.0.1 and check permission to list GitHub installations. {exc}"
+            ) from exc
+        missing = requested - {str(row[0]).lower() for row in rows}
+        if missing:
+            raise ValidationError(
+                "No active MotherDuck GitHub App installation lists: " + ", ".join(sorted(missing))
+                + ". Check the organization's installation and repository access before deploying."
+            )
+
+    def _plan_github_flight(self, record: PlanRecord, github: dict[str, object], *, bound: bool) -> None:
+        source = github_flight_source(github)
+        parts = ["source, requirements and chart"]
+        if github.get("includeConfig"):
+            parts.append("config and secrets, token, timeout and size")
+        if github.get("includeSchedule"):
+            parts.append("schedule")
+        note = f"read {', '.join(parts)} from GitHub {source} at deploy time (folder contents not checked by plan)"
+        record.notes = "; ".join(filter(None, (record.notes, note)))
+        if record.id:
+            self._check_github_origin(record, github, bound=bound)
+
+    def _check_github_origin(self, record: PlanRecord, github: dict[str, object], *, bound: bool) -> None:
+        # Cleanup can remove a previous commit of the same preview, never an unrelated Flight.
+        flight_id = sql_string(record.id)
+        rows = self._query_rows(
+            "SELECT flight_id, flight_name, owner_name, current_version, schedule_cron "
+            f"FROM MD_GET_FLIGHT(flight_id := {flight_id}::UUID)"
+        )
+        if (
+            len(rows) != 1 or str(rows[0][0]) != record.id
+            or not rows[0][2] or rows[0][2] != self._sql("SELECT current_user")
+        ):
+            record.action = "error"
+            record.notes = "cannot confirm the GitHub Flight identity and owner"
+            return
+        _, name, _, version, cron = rows[0]
+        if self.target == "preview" and cron:
+            record.action = "error"
+            record.notes = "remove the existing preview Flight schedule before using a GitHub source"
+            return
+        if not str(version).isdecimal() or int(str(version)) < 1:
+            raise CommandError(f"Cannot determine the current version of Flight {record.id}")
+        origins = self._query_rows(
+            "SELECT flight_id, flight_version, origin.github.repo_full_name, origin.github.path, origin.github.commit_sha "
+            f"FROM MD_GET_FLIGHT_VERSION(flight_id := {flight_id}::UUID, version_number := {version}::UINTEGER)"
+        )
+        if len(origins) != 1 or str(origins[0][0]) != record.id or str(origins[0][1]) != str(version):
+            raise CommandError(f"Cannot confirm the origin of Flight {record.id} version {version}")
+        _, _, repo, path, sha = origins[0]
+        same_folder = str(repo).lower() == str(github["repository"]).lower() and path == github.get("path", "")
+        if not bound and (not same_folder or name != record.name):
+            record.action = "error"
+            record.notes = "name matches a different source or changed during lookup. Check the Flight before proceeding"
+        elif record.action != "delete" and (
+            not same_folder or str(sha).lower() != str(github["commit"]).lower() or name != record.name
+        ):
+            record.source_issue = f"live Flight name or origin differs from {github_flight_source(github)}"
+            record.notes += "; " + record.source_issue
+
+    def _check_github_link(self, record: PlanRecord) -> None:
+        """Stop before any write when a push to GitHub also updates the Flight.
+
+        MotherDuck refuses to change what a link syncs unless the link is paused, and refuses a named folder
+        outright, so the deploy would otherwise fail after earlier resources changed.
+        """
+        try:
+            rows = self._query_rows(
+                "SELECT github_link.state, github_link.repo_full_name, github_link.ref, github_link.path "
+                f"FROM MD_GET_FLIGHT(flight_id := {sql_string(record.id)}::UUID)"
+            )
+        except CommandError as exc:
+            if GITHUB_LINK_UNAVAILABLE.search(str(exc)):
+                return  # MotherDuck still refuses the edit itself, and names the link.
+            raise
+        if len(rows) != 1:
+            raise CommandError(f"Cannot read the GitHub link of Flight {record.id}")
+        state, repo, ref, path = rows[0]
+        if state is None:
+            return
+        folder = f"{repo}@{re.sub('^refs/(?:heads|tags)/', '', str(ref))}" + (f":{path}" if path else "")
+        if state == "paused":
+            note = f"paused GitHub link to {folder}: resuming it replaces what this deploy writes"
+        else:
+            record.action = "error"
+            note = (
+                f"linked to GitHub folder {folder} (state: {state}), so pushes there update this Flight and MotherDuck "
+                "refuses other changes to what the link syncs. Next: to keep GitHub as the source, set "
+                f"targets.{self.target}.deploy: false on this Flight, which leaves its other targets enabled, or "
+                f"run `motherduck github flight unlink {record.id}` to deploy it from Blueprints"
+                + breaking_change("flight-github-link")
+            )
+        record.notes = "; ".join(filter(None, (record.notes, note)))
+
+    def _sync_github_flight(self, name: str, github: dict[str, object], plan: PlanRecord) -> str:
+        # The service reads the immutable commit, writes the version and may post a check.
+        # Never retry this operation or follow it with an inline update (which drops origin).
+        args = [
+            f"github := {sql_string(github_flight_source(github))}",
+            f"name := {sql_string(name)}",
+            f"include_config := {str(bool(github.get('includeConfig'))).lower()}",
+            f"include_schedule := {str(bool(github.get('includeSchedule'))).lower()}",
+        ]
+        if plan.action == "update" and plan.id:
+            args.append(f"flight_id := {sql_string(plan.id)}::UUID")
+            function = "MD_UPDATE_FLIGHT_FROM_GITHUB"
+        elif plan.action == "create":
+            function = "MD_CREATE_FLIGHT_FROM_GITHUB"
+        else:
+            raise ValidationError(f"Cannot deploy GitHub Flight {name} with plan action {plan.action}")
+        rows = self._query_rows(
+            "SELECT flight_id, flight_name, github.repo_full_name, github.path, github.commit_sha, schedule_cron "
+            f"FROM {function}({', '.join(args)})"
+        )
+        if len(rows) == 1 and len(rows[0]) == 6:
+            flight_id, returned_name, repo, path, sha, cron = rows[0]
+            if (
+                returned_name == name and (not plan.id or str(flight_id) == plan.id)
+                and str(repo).lower() == str(github["repository"]).lower()
+                and path == github.get("path", "") and str(sha).lower() == str(github["commit"]).lower()
+                and (self.target != "preview" or not cron)
+            ):
+                try:
+                    return str(UUID(str(flight_id)))
+                except ValueError:
+                    pass
+        raise CommandError(
+            f"Could not confirm GitHub sync for Flight {name}. A write may have succeeded. "
+            "No grants or run attempted for this Flight. Inspect its version before retrying."
+        )
+
+    def _sync_local_flight(self, flight: dict[str, object], plan: PlanRecord, config_sql: str) -> str:
         name = str(flight["name"])
         name_sql = sql_string(name)
-        raw_config = flight.get("config", {})
-        config = {str(key): value for key, value in raw_config.items()} if isinstance(raw_config, dict) else {}
         raw_secrets = flight.get("secrets", [])
         secrets = list(raw_secrets) if isinstance(raw_secrets, list) else []
-        config_sql = sql_map(config)
         source_sql = f"(SELECT content FROM read_text({sql_string(flight['sourcePath'])}))"
         requirements_sql = f"(SELECT content FROM read_text({sql_string(flight['requirementsPath'])}))"
         schedule_cron = str(flight.get("scheduleCron", ""))
@@ -1860,26 +2122,66 @@ class Deployer:
 
         if plan.action == "create":
             print(f"  Creating new flight '{name}'...", file=sys.stderr)
-            self._sql(f"{variables_sql}FROM MD_CREATE_FLIGHT({common_args_sql});")
-            ids = self._list_flight_ids(name)
+            try:
+                self._sql(f"{variables_sql}FROM MD_CREATE_FLIGHT({common_args_sql});")
+            except CommandError as exc:
+                if "already exists" not in str(exc) or "Flight with name" not in str(exc):
+                    raise
+                # The plan found no such Flight, so an earlier attempt of this statement probably reached
+                # MotherDuck before its connection was retried.
+                flight_id = self._wait_for_created_flight(name, exc)
+                print(f"  Flight '{name}' already exists ({flight_id}). Updating it...", file=sys.stderr)
+                self._update_local_flight(flight_id, variables_sql, common_args, schedule_arg, schedule_cron)
+                return flight_id
+            ids = self._list_owned_flight_ids(name)
             if len(ids) != 1:
                 raise CommandError(f"Expected one Flight named {name} after create, found {len(ids)}")
             flight_id = ids[0]
         elif plan.action == "update":
             print(f"  Updating existing flight '{name}' ({plan.id})...", file=sys.stderr)
-            try:
-                self._sql(f"{variables_sql}FROM MD_UPDATE_FLIGHT(\"flight_id\" => '{plan.id}'::UUID, {common_args_sql});")
-            except CommandError as exc:
-                if schedule_cron or "Cannot clear schedule: Flight has no schedule" not in str(exc):
-                    raise
-                args_without_schedule_sql = ", ".join(arg for arg in common_args if arg != schedule_arg)
-                self._sql(
-                    f"{variables_sql}FROM MD_UPDATE_FLIGHT(\"flight_id\" => '{plan.id}'::UUID, {args_without_schedule_sql});"
-                )
             flight_id = str(plan.id)
+            self._update_local_flight(flight_id, variables_sql, common_args, schedule_arg, schedule_cron)
         else:
             raise ValidationError(f"Cannot deploy Flight {name} with plan action {plan.action}")
 
+        return flight_id
+
+    def _update_local_flight(
+        self, flight_id: str, variables_sql: str, args: list[str], schedule_arg: str, schedule_cron: str,
+    ) -> None:
+        update = f"{variables_sql}FROM MD_UPDATE_FLIGHT(\"flight_id\" => '{flight_id}'::UUID, "
+        try:
+            self._sql(f"{update}{', '.join(args)});")
+        except CommandError as exc:
+            if schedule_cron or "Cannot clear schedule: Flight has no schedule" not in str(exc):
+                raise
+            self._sql(f"{update}{', '.join(arg for arg in args if arg != schedule_arg)});")
+
+    def _wait_for_created_flight(self, name: str, error: CommandError) -> str:
+        """Find the Flight that blocks a create. MotherDuck lists a new Flight only once it is ready."""
+        for index in range(FLIGHT_CREATE_LOOKUP_ATTEMPTS):
+            if index:
+                time.sleep(FLIGHT_CREATE_LOOKUP_SLEEP_SECONDS)
+            # Names are unique per owner, so an owned match is the Flight that MotherDuck reported.
+            if ids := self._list_owned_flight_ids(name):
+                return ids[0]
+        raise CommandError(
+            f"{error}. No Flight named {name!r} is listed for this identity, so its creation may still be in "
+            "progress. Next: wait a minute, then rerun the deployment."
+        ) from error
+
+    def _deploy_flight(self, flight: dict[str, object], target: str, plan: PlanRecord) -> str | None:
+        name = str(flight["name"])
+        github = flight.get("github")
+        if isinstance(github, dict):
+            flight_id = self._sync_github_flight(name, github, plan)
+            run_config = ""  # Run with the deployed version's config.
+        else:
+            raw_config = flight.get("config", {})
+            config = {str(key): value for key, value in raw_config.items()} if isinstance(raw_config, dict) else {}
+            config_sql = sql_map(config)
+            flight_id = self._sync_local_flight(flight, plan, config_sql)
+            run_config = f'"config" => {config_sql}, '
         plan.id = flight_id
         grants = flight.get("grants")
         if isinstance(grants, dict):
@@ -1888,7 +2190,7 @@ class Deployer:
         if flight.get("runOnDeploy", False):
             print(f"  Starting flight run for '{name}'...", file=sys.stderr)
             submitted_run = self._sql(
-                f"SELECT run_number FROM MD_RUN_FLIGHT(\"config\" => {config_sql}, \"flight_id\" => '{flight_id}'::UUID);"
+                f"SELECT run_number FROM MD_RUN_FLIGHT({run_config}\"flight_id\" => '{flight_id}'::UUID);"
             ).strip()
             if not submitted_run.isdecimal() or int(submitted_run) < 1:
                 raise CommandError("Flight run was submitted but returned no valid run number. No retry was attempted.")
@@ -2324,12 +2626,13 @@ class Deployer:
                 )
                 return
             grant_note = f"{privilege} grants will be reconciled; current grants could not be read at plan time"
+            record.access_issues.append(f"could not list {privilege} grants. Check the deployment identity and client version")
             if grants.get("mode") == "authoritative":
                 grant_note += f"; {AUTHORITATIVE_NOTE}"
         else:
             grant_note = self._object_grant_plan_note(kind, grants, record.id, additions, revocations)
-            if kind == "guide" and (additions or revocations):
-                record.grant_drift = grant_note
+            if additions or revocations:
+                record.access_issues.append(f"grants differ from the manifest: {grant_note}")
         record.notes = "; ".join(note for note in (record.notes, grant_note) if note)
 
     def _current_object_grantees(self, kind: str, object_id: str) -> tuple[set[str], set[str], bool]:
@@ -2396,9 +2699,6 @@ class Deployer:
             notes.append(f"will grant {privilege} to: {readable(additions)}")
         if revocations:
             notes.append(f"will revoke {privilege} from: {readable(revocations)}")
-        if kind == "dive" and object_id is None and authoritative and grants.get("organization") is not True:
-            # MotherDuck starts new Dives private, but an organization exempt from that still gets an organization grant.
-            notes.append("will revoke the organization read grant if MotherDuck gives the new Dive one")
         if not notes and object_id is None:
             return "; ".join(tail)
         return "; ".join([*(notes or [f"{privilege} grants already match"]), *tail])
@@ -2468,11 +2768,13 @@ class Deployer:
                     if revoked_roles or revoked_users:
                         changes.append(self._revocation_summary(revoked_roles, revoked_users))
                     notes.append(AUTHORITATIVE_NOTE)
-        except CommandError:
+        except CommandError as exc:
             fallback = [
                 "share is available", "include pattern and grants will be reconciled",
                 "current state could not be read at plan time",
             ]
+            if isinstance(exc, ShareFilterLookupError):
+                fallback.append(str(exc))
             grants = share.get("grants")
             if isinstance(grants, dict) and grants.get("mode") == "authoritative":
                 fallback.append(AUTHORITATIVE_NOTE)
@@ -2495,7 +2797,12 @@ class Deployer:
         rows = self._query_rows(
             f"SELECT include_pattern FROM MD_LIST_DATABASE_SHARES() WHERE name = {sql_string(name)}"
         )
-        if not rows or rows[0][0] is None:
+        if len(rows) != 1:
+            raise ShareFilterLookupError(
+                f"Expected one owned share named {name} when reading include_pattern, found {len(rows)}."
+                + breaking_change("missing-share-filter-row")
+            )
+        if rows[0][0] is None:
             return None
         value = rows[0][0]
         if not isinstance(value, (list, tuple)):
@@ -2958,9 +3265,19 @@ class Deployer:
         raise CommandError(f"{function} repeated an ID while paging; the catalog changed, so retry")
 
     def _list_flight_ids(self, name: str) -> list[str]:
+        """Prefer the Flights of the current identity. An admin also sees everyone else's."""
+        if owned := self._list_owned_flight_ids(name):
+            return owned
         return [
             str(row[0])
             for row in self._list_all("MD_LIST_FLIGHTS", "flight_id, flight_name")
+            if row[1] == name
+        ]
+
+    def _list_owned_flight_ids(self, name: str) -> list[str]:
+        return [
+            str(row[0])
+            for row in self._list_all("MD_LIST_FLIGHTS", "flight_id, flight_name", ', "owner_only" := true')
             if row[1] == name
         ]
 

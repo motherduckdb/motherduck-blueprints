@@ -10,7 +10,85 @@ This page lists every backward-incompatible change in MotherDuck Blueprints, new
 
 Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, **Find**, **Fix**, and **Implemented in**.
 
+## v0.14.1
+
+### schedule-cron-never-runs
+
+- **Changed in:** v0.14.1
+- **What changed:** validation rejects a `scheduleCron` range that runs backwards, such as `30-10`, and a day of month that never occurs in the chosen months, such as `0 0 31 2 *`. MotherDuck refuses both. Before, they passed validation and the Flight create or update failed at deploy time, after earlier resources in the deployment were applied. An empty step, such as `*/ * * * *`, is now also reported under [schedule-cron-fields](#schedule-cron-fields).
+- **Symptom:** `make validate` fails with `must use a range whose start is not after its end` or `never occurs in the configured months`.
+- **Find:** `make validate`.
+- **Fix:** write the range in ascending order, split a range that wraps around, for example `22-23,0-5`, or choose a day that exists in one of the months.
+- **Implemented in:** `md_blueprints.project.cron_problem`.
+
+### name-shared-with-bound-resource
+
+- **Changed in:** v0.14.1
+- **What changed:** validation rejects 2 enabled Flights, Dives or Guides with the same name in one target when one sets `id` and another does not. Blueprints finds the one without an `id` by name, so both packages could update the same live resource and overwrite each other. Previously only equal names without an `id`, or equal ids, were reported.
+- **Symptom:** `make validate` fails with `Duplicate names in target <target>` and `but only <resource> sets an id`.
+- **Find:** `make validate`.
+- **Fix:** rename one of them, set `id` on both, or set `deploy: false` on the one that should not deploy.
+- **Implemented in:** `md_blueprints.project.Project._validate_uniqueness`.
+
+### flight-owned-by-someone-else
+
+- **Changed in:** v0.14.1
+- **What changed:** a Flight without an `id` matches only Flights that the deployment identity owns. An organization admin sees everyone's Flights, so a colleague's Flight with the same name could previously be matched or reported as a duplicate. When only someone else's Flight has the name, `plan` and `deploy` now stop before any write. Before, the deployment failed when it reached the Flight, because MotherDuck lets only the creator update it.
+- **Symptom:** the plan fails with `a Flight with this name belongs to another owner`.
+- **Find:** run `motherduck flight list --all --output json` with the deployment identity and compare `owner_name`.
+- **Fix:** deploy with the identity that owns the Flight, or rename or delete the other Flight.
+- **Implemented in:** `md_blueprints.deploy.Deployer._list_owned_flight_ids` and `_deploy_plan_records`.
+
+## v0.14.0
+
+### flight-github-link
+
+- **Changed in:** v0.14.0
+- **What changed:** `plan` and `deploy` stop before any write when an enabled Flight has an active MotherDuck GitHub link, in any state except `paused`. MotherDuck added links in release `v2.0.1-2026-12-565` and refuses other changes to what a link syncs. A deployment whose content already matched the live Flight could previously succeed. An export of a linked Flight also includes `githubLink` and a warning.
+- **Symptom:** The plan fails with `linked to GitHub folder`. Consumers that reject extra export fields may fail.
+- **Find:** Run `motherduck flight list --all --output json` with the deployment identity and look for a `github_link` whose state is not `paused`.
+- **Fix:** Choose [one deployment owner](blueprint-yml-reference.md#flights-linked-to-github). To keep syncing from GitHub, set `deploy: false` under the linked target, such as `targets.prod`, so that [previews keep working](sync-flights-from-github.md). Or run `motherduck github flight unlink FLIGHT_UUID` to deploy from Blueprints. Unlinking keeps the live version. Allow the optional `githubLink` field in report parsers.
+- **Implemented in:** `md_blueprints.deploy.Deployer._check_github_link` and `md_blueprints.importer.convert`.
+
+## v0.13.0
+
+### missing-share-filter-row
+
+- **Changed in:** v0.13.0
+- **What changed:** Only a single owned-share row with a null `include_pattern` confirms an unfiltered share. A missing or ambiguous row previously could pass as a reset.
+- **Symptom:** A plan reports unreadable state and proposes reconciliation. Verification fails if it cannot confirm the filter.
+- **Find:** Check packages with `includePattern: null` and run `plan` with the target identity. Inspect `SELECT name, include_pattern FROM md_list_database_shares()` under that identity.
+- **Fix:** Confirm the share still exists and use the owning identity. If another tool manages filtering, omit `includePattern`. Run `verify` again.
+- **Implemented in:** `md_blueprints.deploy.Deployer._live_include_pattern` and `_managed_share_plan`.
+
+### flight-and-dive-reporting
+
+- **Changed in:** v0.13.0
+- **What changed:** Plan notes for a new Dive no longer mention an organization exemption or a possible default grant revocation. A Flight export can include `sourceOrigin.github` and an ownership warning for a version read from GitHub.
+- **Symptom:** Consumers matching exact plan text or rejecting extra report fields may fail.
+- **Find:** Check parsers of `plan --json`, `import` and `import.json`.
+- **Fix:** Read the structured action and ID fields, treat notes as display text, and allow optional origin metadata. Existing Dive grants and local Flight manifests are unchanged.
+- **Implemented in:** `md_blueprints.deploy.NEW_DIVE_WITHOUT_GRANTS_NOTE`, `Deployer._object_grant_plan_note` and `md_blueprints.importer.convert`.
+
 ## v0.12.0
+
+### preview-build-without-credentials
+
+- **Changed in:** v0.12.0
+- **What changed:** The generated Dive preview exposes `VITE_*` environment variables only to the development server. A smoke build checks that the Dive compiles and excludes those values from static output.
+- **Symptom:** Opening a static build no longer starts a live session, even with `VITE_MOTHERDUCK_TOKEN` set during the build.
+- **Find:** Check whether a local workflow serves or distributes `.dive-preview/dist/`. Treat earlier builds made with credentials as sensitive. If a build was shared, revoke any exposed token.
+- **Fix:** After upgrading, review `.venv/bin/md-blueprints sync-preview`, then apply with `--write`. Run `make preview NAME=<package>` for local development. Use the deployed Dive for sharing.
+- **Implemented in:** `.dive-preview/vite.config.ts`.
+
+### verify-managed-access
+
+- **Changed in:** v0.12.0
+- **What changed:** Previously, a live object could pass verification even if the plan still proposed grant or share filter changes. `verify` and the default deploy postcheck now check declared Flight, Dive, Guide and share grants, Guide organization access, and share `includePattern` when managed. Missing grants, extra authoritative grants, different settings and unreadable managed state fail verification. Extra additive grants are allowed.
+- **Symptom:** A previously green check can now report `Verification found` or `Verification could not check`. A postcheck failure after deployment means writes already ran. Blueprints does not roll them back. Preflight errors still stop deployment before any write.
+- **Find:** Run `make verify NAME=<package>` and `make plan NAME=<package>` with the same target and deployment identity. For a preview, add the same `BRANCH=<branch>` to both commands.
+- **Fix:** Check the identity's ability to list grantees, confirm which tool owns the grants, and review the plan before redeploying. If another tool manages user and role grants, omit `grants` on that resource. A Guide's `access` always controls organization access. Run `verify` again after correcting the live state.
+- **Implemented in:** `md_blueprints.deploy.Deployer._verify_rendered`, `_plan_object_grants`, `_plan_guide_access` and `_managed_share_plan`.
 
 ### development-audit-python-version
 

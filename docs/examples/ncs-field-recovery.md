@@ -14,17 +14,30 @@ flowchart LR
 
 The optional implementation lives in [`examples/ncs-field-recovery/`](../../examples/ncs-field-recovery/). It is not discovered or deployed by default.
 
+## Before you start
+
+The Flight calls the public SODIR FactMaps service and needs no source credential. The project creates a database, a share, a Flight, and a Dive. Production grants the Dive to the organization. Preview access starts private. To share the preview, [grant the same reviewer access to the Dive and the share](../setup-your-repository.md#let-a-reviewer-open-the-preview) under the `explorer` and `data` keys.
+
 ## Enable the example
 
 From your repository root, copy it into the active projects directory, then validate:
 
 ```bash
-mkdir -p projects
-cp -R examples/ncs-field-recovery projects/ncs-field-recovery
-make validate
+(
+  set -e
+  if [ -e projects/ncs-field-recovery ] || [ -L projects/ncs-field-recovery ]; then
+    echo "projects/ncs-field-recovery already exists. Using that copy."
+  else
+    mkdir -p projects
+    cp -R examples/ncs-field-recovery projects/ncs-field-recovery
+  fi
+  make validate
+  make render-preview ncs-field-recovery
+  make preview-smoke ncs-field-recovery
+)
 ```
 
-If `projects/ncs-field-recovery` already exists, use that copy instead of overwriting it.
+If the destination exists, use that copy instead of overwriting it.
 
 ## What the project deploys
 
@@ -64,7 +77,7 @@ make validate
 make render-preview ncs-field-recovery
 ```
 
-Build the local Dive preview without starting a development server:
+Build the local Dive preview without starting a development server. This does not call SODIR or MotherDuck.
 
 ```bash
 make preview-smoke ncs-field-recovery
@@ -72,7 +85,7 @@ make preview-smoke ncs-field-recovery
 
 ## Deploy a branch-scoped preview
 
-With `MOTHERDUCK_TOKEN` configured, inspect the live plan before deployment:
+With `MOTHERDUCK_TOKEN` configured, inspect the live plan before deployment. This is the first step here that reads MotherDuck:
 
 ```bash
 make install-deploy

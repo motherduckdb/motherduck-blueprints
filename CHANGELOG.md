@@ -6,11 +6,63 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
-- Mock, scaffold and package smoke tests use isolated source copies. They leave local build outputs and Python caches in place and skip preview credentials, installed dependencies and generated files.
-- The development extra uses a patched `filelock` for `pip-audit`. [Running the auditor now requires Python 3.11 or newer](docs/breaking-changes.md#development-audit-python-version). The CLI, deployment runtime and tests continue to support Python 3.10.
+- The local Dive preview uses `@motherduck/wasm-client` 2.0.1-r.1, which embeds DuckDB 2.0.1 as MotherDuck does, instead of 1.5.6-r.1. The preview no longer sets the client's `skipWelcomePack` option, which the new version ignores. Existing projects can [refresh the local preview](docs/tooling-and-schema-versioning.md#refresh-the-local-preview) to pick it up. Deployed Dives are not affected.
+- Deployment continues when MotherDuck reports that a Flight being created already exists, which happens when a slow create request is retried after it succeeded. Blueprints finds the Flight that the deployment identity owns, updates it and carries on. Before, the deployment failed and passed on a second run.
+- **Breaking:** [A Flight without an `id` matches only Flights that the deployment identity owns](docs/breaking-changes.md#flight-owned-by-someone-else). An admin identity could match a colleague's Flight with the same name. If only someone else's Flight has the name, `plan` and `deploy` stop before any write.
+- **Breaking:** Validation rejects [schedules that MotherDuck refuses or that never run](docs/breaking-changes.md#schedule-cron-never-runs), such as `30-10 * * * *` and `0 0 31 2 *`, instead of failing during the deployment. An empty step such as `*/` is rejected too, and an unusual digit such as `²` no longer crashes the command.
+- **Breaking:** Validation rejects [a name shared by a resource with an `id` and one without](docs/breaking-changes.md#name-shared-with-bound-resource), because both would update the same live resource.
+- An `id` or Guide reference `uuid` written in uppercase or without hyphens now matches the live resource. Before, `plan` reported that it did not exist.
+- YAML dates inside nested variables and Flight config render as text instead of stopping with a Python error.
+- The starter Flight writes each load in 1 statement, so a failed run cannot remove rows without replacing them, and it loads an article listed twice only once. The starter and `ncs-field-recovery` Flights retry dropped connections and read timeouts, and stop on invalid JSON config instead of falling back to the production defaults. Existing projects keep their own copies.
+- In `pageviews-weekly-trends`, the previous week and the 4-week average follow the calendar, so a skipped week is never presented as the previous one, and a missing change is no longer shown in green.
+- `data-freshness-monitor` rejects limits that are not numbers, including `NaN`, which made a check always pass. The `ncs-field-recovery` Dive shows a dash instead of 0.0% when the produced share is unknown.
+- The package and action pins are updated to 0.14.1.
 
+## v0.14.0 - 2026-12-24
+
+Sync with MotherDuck release `v2.0.1-2026-12-565`. Keep `schemaVersion: 1`. Follow the [upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0140) and run `make install-deploy` for MotherDuck CLI `v2.0.1-2026-12-537`.
+
+- **Breaking:** [`plan` and `deploy` stop before any write](docs/breaking-changes.md#flight-github-link) when an enabled Flight has an active MotherDuck GitHub link. MotherDuck now updates a linked Flight on every push and refuses other changes to what the link syncs, so the deployment would otherwise fail after earlier resources had changed. A paused link adds a plan note. `verify` does not fail on a link alone.
+- Exports of a linked Flight record the folder, branch or tag, options and state under `githubLink` in the report and `import.json`, with a warning.
+- The docs explain [when to use a link and when to use Blueprints](docs/blueprint-yml-reference.md#flights-linked-to-github), and the [CLI command map](docs/motherduck-cli.md#command-map) covers the new `motherduck github` commands.
+- New guide: [Sync Flights from GitHub and deploy the rest with Blueprints](docs/sync-flights-from-github.md). It covers setup, previews, everyday changes, staging, and moving a Flight back to Blueprints.
+- The package and action pins are updated to 0.14.0.
+- The local Dive preview lockfile moves `es-toolkit` to 1.54.0 for [GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877). Existing projects can [refresh the local preview](docs/tooling-and-schema-versioning.md#refresh-the-local-preview) to pick it up.
+
+## v0.13.0 - 2026-12-17
+
+Keep `schemaVersion: 1`. Follow the [upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0130) and run `make install-deploy` for MotherDuck CLI `v2.0.1-2026-12-350`. Local Flight deployment remains the default.
+
+- Deploy a [native GitHub Flight folder](docs/blueprint-yml-reference.md#github-flight-sources) at a pinned commit. Plan checks installation access, deployment checks the returned origin before grants or a run, and verification checks the current version. Config and schedule imports are optional. Preview schedules stay disabled.
+- Use [`flight-usage`](docs/repository-reference.md#flight-usage) for a separate, read-only report of recorded runs and Flight hours. Deployment does not need query history permission.
+- [Plan and export output](docs/breaking-changes.md#flight-and-dive-reporting) reflects private new Dives in every organization and optional Flight origin metadata. Imported Flights stay disabled.
+- **Breaking:** [Managed filter verification](docs/breaking-changes.md#missing-share-filter-row) distinguishes a missing share row from a confirmed filter reset.
+- The CLI installer recognizes equivalent paths to the installed binary, including a redundant directory separator.
+- The grouped help accepts Python 3.15's optional formatter. Workflow tests check the preview comment step's type under mypy 2.5.
+
+## v0.12.0 - 2026-12-11
+
+Existing projects can keep `schemaVersion: 1`. Review the [upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0120) and [compatibility changes](docs/breaking-changes.md#v0120) before running `make upgrade VERSION=0.12.0`. Updating the default deploy caller selects every package for preview and merge. The [release notes](https://github.com/motherduckdb/motherduck-blueprints/releases/tag/v0.12.0) include steps for refreshing preview support and local documentation.
+
+### Getting started
+
+- The project and template READMEs now walk through the first local checks, preview permissions and production rollout. [Upgrading to 0.12.0](docs/tooling-and-schema-versioning.md#upgrade-to-0120) explains what changes automatically, what to review and how to refresh local project files. Each optional example has its own setup and checks.
+- Use `make list` in a new project or `.venv/bin/md-blueprints list --json` in an upgraded one to see manifest paths, resource keys and direct dependencies offline. The inventory includes disabled resources.
+- **Breaking:** [Smoke builds exclude preview credentials](docs/breaking-changes.md#preview-build-without-credentials). Refresh the preview support files after upgrading. Use `make preview` to view live data.
+
+### Access and verification
+
+- **Breaking:** [Verification checks managed access](docs/breaking-changes.md#verify-managed-access). `verify` and the deploy postcheck now fail when declared Flight, Dive, Guide or share grants, Guide organization access, or a managed share filter differ from live state or cannot be checked. Failed postchecks no longer say that nothing changed.
+- `validate` and `doctor` warn when the readers declared for a Dive lack matching grants on a restricted share in the repository. The warning identifies the target and mount and never changes access.
 - Blueprints 0.12.0 pins MotherDuck CLI `v2.0.1-2026-12-238`. Run `make install-deploy` after upgrading. Builders can now share the Guides they own. Custom role administration and Dive endorsements still require admin.
 - Guides support optional `grants.roles` and `grants.users` for named readers. Plan lists changes, deploy revokes before updating content and grants afterwards, and verification checks the result. Omitting `grants` preserves named readers. The existing `access` field controls only the organization grant. See [Guide sharing](docs/blueprint-yml-reference.md#guides).
+
+### Performance and maintenance
+
+- Commands reuse rendered targets within a single validation pass. A named render resolves its upstream inputs without rebuilding unrelated packages. Plans look up each share URL once, and deployment and verification still read fresh values. When available, PyYAML's LibYAML parser speeds up manifest loading with the same safe constructor and duplicate-key checks.
+- Mock, scaffold and package smoke tests use isolated source copies. They leave local build outputs and Python caches in place and skip preview credentials, installed dependencies and generated files.
+- The development extra uses a patched `filelock` for `pip-audit`. [Running the auditor now requires Python 3.11 or newer](docs/breaking-changes.md#development-audit-python-version). The CLI, deployment runtime and tests continue to support Python 3.10.
+- Maintainers can run the release workflow on `main` to check the build and template publishing permissions before tagging. Only a tag can publish a release.
 
 ## v0.11.4 - 2026-12-10
 

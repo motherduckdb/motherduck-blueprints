@@ -8,7 +8,7 @@ branding:
 
 inputs:
   command:
-    description: CLI command to run, such as guides, validate, verify, import, plan, deploy, cleanup, doctor, or upgrade.
+    description: CLI command to run, such as list, guides, validate, verify, flight-usage, import, plan, deploy, cleanup, doctor, or upgrade.
     required: false
     default: validate
   target:
@@ -35,7 +35,7 @@ inputs:
     required: false
     default: "3.11"
   verify-after-deploy:
-    description: Verify live identities, dependencies, and Dive status after deployment. Pre-deploy validation always runs.
+    description: Verify live identities, dependencies, Dive status and managed access after deployment. Pre-deploy validation always runs.
     required: false
     default: "true"
 
@@ -68,7 +68,7 @@ runs:
         # persistent runners keep an unmodified setup-python interpreter.
         extra=""
         case "$MD_BLUEPRINTS_COMMAND" in
-          plan|deploy|cleanup|verify) extra="[deploy]" ;;
+          plan|deploy|cleanup|verify|flight-usage) extra="[deploy]" ;;
         esac
         python_key="$(python -c 'import sys; print(sys.executable, sys.version)')"
         env_key="$(printf '%s-%s' "$GITHUB_ACTION_PATH" "$python_key" | cksum | awk '{print $1}')"
