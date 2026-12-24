@@ -83,7 +83,7 @@ Run `make validate` again after integrating changes. Review `git status` and `gi
 | Component | How it gets its version |
 | --- | --- |
 | Blueprints CLI | The generated Makefile installs `md-blueprints` from the exact Git tag in `CLI_VERSION` into `.venv/`. |
-| Reusable workflows and direct action calls | Each `uses:` entry pins a release such as `motherduckdb/motherduck-blueprints@v0.14.0`. The action installs its own dependencies. |
+| Reusable workflows and direct action calls | Each `uses:` entry pins a release such as `motherduckdb/motherduck-blueprints@v0.14.1`. The action installs its own dependencies. |
 | Native MotherDuck CLI | `make install-deploy` installs the version tested with the current Blueprints release. `motherduck upgrade` updates it independently. |
 | Local Dive preview | `sync-preview` copies support files from the installed Blueprints package. The lockfile keeps the preview aligned with the [Dive runtime](repository-reference.md#dives). |
 

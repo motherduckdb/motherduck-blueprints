@@ -99,7 +99,7 @@ Work on a branch. Generate the template in a separate temporary directory so you
 ```bash
 scratch="$(mktemp -d)"
 python3 -m venv "$scratch/cli"
-"$scratch/cli/bin/python" -m pip install "md-blueprints @ git+https://github.com/motherduckdb/motherduck-blueprints.git@v0.14.0"
+"$scratch/cli/bin/python" -m pip install "md-blueprints @ git+https://github.com/motherduckdb/motherduck-blueprints.git@v0.14.1"
 "$scratch/cli/bin/md-blueprints" init "$scratch/starter"
 ```
 
