@@ -6,7 +6,9 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
-Sync with MotherDuck release `v2.0.1-2026-12-565`. Keep `schemaVersion: 1`. Run `make install-deploy` after upgrading for MotherDuck CLI `v2.0.1-2026-12-537`.
+## v0.14.0 - 2026-12-24
+
+Sync with MotherDuck release `v2.0.1-2026-12-565`. Keep `schemaVersion: 1`. Follow the [upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0140) and run `make install-deploy` for MotherDuck CLI `v2.0.1-2026-12-537`.
 
 - **Breaking:** [`plan` and `deploy` stop before any write](docs/breaking-changes.md#flight-github-link) when an enabled Flight has an active MotherDuck GitHub link. MotherDuck now updates a linked Flight on every push and refuses other changes to what the link syncs, so the deployment would otherwise fail after earlier resources had changed. A paused link adds a plan note. `verify` does not fail on a link alone.
 - Exports of a linked Flight record the folder, branch or tag, options and state under `githubLink` in the report and `import.json`, with a warning.
