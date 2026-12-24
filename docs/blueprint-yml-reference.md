@@ -201,7 +201,7 @@ resources:
 
 A local Flight requires `name`, `source` and `requirements`. To deploy a native Flight folder from another repository, use [a GitHub source](#github-flight-sources) instead. Optional fields include `id`, `owner`, `deploy`, `manageSchedule`, `chart`, `scheduleCron`, `accessTokenName`, `maxRuntimeSec`, `instanceType`, `runOnDeploy`, `waitForRun`, `grants`, `secrets`, `config`, and `targets`.
 
-- `scheduleCron` is a 5-field UTC cron expression (minute, hour, day of month, month, day of week) that uses digits and `* , / -` only, without names such as `MON`. Validation checks each field's range and rejects a step of `0`. Quote a schedule that starts with `*`, for example `"*/15 * * * *"`.
+- `scheduleCron` is a 5-field UTC cron expression (minute, hour, day of month, month, day of week) that uses digits and `* , / -` only, without names such as `MON`. Validation checks each field's range and rejects a step of `0`, a range that runs backwards, and a day of month that never occurs in the chosen months. Quote a schedule that starts with `*`, for example `"*/15 * * * *"`.
 - `maxRuntimeSec: 0` means no timeout.
 - Like `instanceType`, `accessTokenName` and `maxRuntimeSec` are sent only when set. Removing either from the manifest keeps the existing Flight's current value, so set `maxRuntimeSec: 0` to remove a timeout.
 - With `waitForRun: success`, deployment waits at least `maxRuntimeSec` plus two minutes for the run to finish. The deploy job's own `timeout-minutes` (120 by default in the reusable workflow) must be longer than that wait; see [customize the reusable workflows](github-action.md#customize-the-reusable-workflows).
@@ -412,7 +412,7 @@ Role names:
 
 ## Adopting existing resources (0.4.3+)
 
-Flights, Dives, and Guides accept `id` and an optional `owner` guard. Put these under the stable target override that owns the resource. A bound ID is looked up directly; missing/inaccessible IDs fail the plan and never fall back to name-based creation. Flight updates additionally require the creator's identity. Renaming a bound resource retains its UUID. Without an ID, existing name/title discovery remains supported.
+Flights, Dives, and Guides accept `id` and an optional `owner` guard. Put these under the stable target override that owns the resource. A bound ID is looked up directly; missing/inaccessible IDs fail the plan and never fall back to name-based creation. Flight updates additionally require the creator's identity. Renaming a bound resource retains its UUID. Without an ID, existing name/title discovery remains supported. A Flight is matched by name only among the Flights that the deployment identity owns.
 
 `deploy: false` validates source but skips resource deployment and preview cleanup. Flights and Dives retain their existing default of deployment enabled; Guides default to disabled. The importer sets all three explicitly to false, so activation is a separate reviewed edit.
 

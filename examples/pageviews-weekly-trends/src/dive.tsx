@@ -30,6 +30,11 @@ function formatChange(value: number | string | null) {
   return `${change > 0 ? "+" : ""}${change.toFixed(1)}%`;
 }
 
+function changeStyle(value: number | string | null) {
+  if (value == null) return styles.muted;
+  return asNumber(value) < 0 ? styles.down : styles.up;
+}
+
 function byWeek(rows: TrendRow[]) {
   const weeks = new Map<string, Record<string, number | string>>();
   for (const row of rows) {
@@ -88,7 +93,7 @@ export default function PageviewsWeeklyTrends() {
           <article key={row.article} style={styles.card}>
             <span style={styles.cardLabel}>{row.article}</span>
             <strong style={styles.cardValue}>{formatNumber(row.views)}</strong>
-            <span style={asNumber(row.week_over_week_pct) < 0 ? styles.down : styles.up}>
+            <span style={changeStyle(row.week_over_week_pct)}>
               {formatChange(row.week_over_week_pct)} vs previous week
             </span>
             <span style={styles.muted}>4-week average {formatNumber(row.four_week_average)}</span>

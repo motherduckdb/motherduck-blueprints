@@ -34,6 +34,8 @@ from .schema import ValidationError, breaking_change
 from .motherduck_cli import query_rows as cli_query_rows, sql_backend
 from .tls import ssl_context
 
+FLIGHT_CREATE_LOOKUP_ATTEMPTS = 7
+FLIGHT_CREATE_LOOKUP_SLEEP_SECONDS = 5
 # MD_CREATE_FLIGHT and MD_UPDATE_FLIGHT accept instance_type from this client release.
 FLIGHT_INSTANCE_TYPE_MIN_DUCKDB = (1, 5, 6)
 
@@ -1150,6 +1152,16 @@ class Deployer:
                         ids=self._list_flight_ids(str(flight["name"])),
                         duplicate_note="duplicate Flight name; expected 0 or 1",
                     )
+                    if (
+                        self._check_deploy_blockers and record.action == "update"
+                        and not self._list_owned_flight_ids(record.name)
+                    ):
+                        record.action = "error"
+                        record.notes = (
+                            "a Flight with this name belongs to another owner, and only its creator can update it. "
+                            "Next: deploy with that identity, or rename or delete the other Flight"
+                            + breaking_change("flight-owned-by-someone-else")
+                        )
                 if (
                     self._check_deploy_blockers and record.action in {"create", "update"}
                     and (token_name := str(flight.get("accessTokenName", "")))
@@ -2110,27 +2122,53 @@ class Deployer:
 
         if plan.action == "create":
             print(f"  Creating new flight '{name}'...", file=sys.stderr)
-            self._sql(f"{variables_sql}FROM MD_CREATE_FLIGHT({common_args_sql});")
-            ids = self._list_flight_ids(name)
+            try:
+                self._sql(f"{variables_sql}FROM MD_CREATE_FLIGHT({common_args_sql});")
+            except CommandError as exc:
+                if "already exists" not in str(exc) or "Flight with name" not in str(exc):
+                    raise
+                # The plan found no such Flight, so an earlier attempt of this statement probably reached
+                # MotherDuck before its connection was retried.
+                flight_id = self._wait_for_created_flight(name, exc)
+                print(f"  Flight '{name}' already exists ({flight_id}). Updating it...", file=sys.stderr)
+                self._update_local_flight(flight_id, variables_sql, common_args, schedule_arg, schedule_cron)
+                return flight_id
+            ids = self._list_owned_flight_ids(name)
             if len(ids) != 1:
                 raise CommandError(f"Expected one Flight named {name} after create, found {len(ids)}")
             flight_id = ids[0]
         elif plan.action == "update":
             print(f"  Updating existing flight '{name}' ({plan.id})...", file=sys.stderr)
-            try:
-                self._sql(f"{variables_sql}FROM MD_UPDATE_FLIGHT(\"flight_id\" => '{plan.id}'::UUID, {common_args_sql});")
-            except CommandError as exc:
-                if schedule_cron or "Cannot clear schedule: Flight has no schedule" not in str(exc):
-                    raise
-                args_without_schedule_sql = ", ".join(arg for arg in common_args if arg != schedule_arg)
-                self._sql(
-                    f"{variables_sql}FROM MD_UPDATE_FLIGHT(\"flight_id\" => '{plan.id}'::UUID, {args_without_schedule_sql});"
-                )
             flight_id = str(plan.id)
+            self._update_local_flight(flight_id, variables_sql, common_args, schedule_arg, schedule_cron)
         else:
             raise ValidationError(f"Cannot deploy Flight {name} with plan action {plan.action}")
 
         return flight_id
+
+    def _update_local_flight(
+        self, flight_id: str, variables_sql: str, args: list[str], schedule_arg: str, schedule_cron: str,
+    ) -> None:
+        update = f"{variables_sql}FROM MD_UPDATE_FLIGHT(\"flight_id\" => '{flight_id}'::UUID, "
+        try:
+            self._sql(f"{update}{', '.join(args)});")
+        except CommandError as exc:
+            if schedule_cron or "Cannot clear schedule: Flight has no schedule" not in str(exc):
+                raise
+            self._sql(f"{update}{', '.join(arg for arg in args if arg != schedule_arg)});")
+
+    def _wait_for_created_flight(self, name: str, error: CommandError) -> str:
+        """Find the Flight that blocks a create. MotherDuck lists a new Flight only once it is ready."""
+        for index in range(FLIGHT_CREATE_LOOKUP_ATTEMPTS):
+            if index:
+                time.sleep(FLIGHT_CREATE_LOOKUP_SLEEP_SECONDS)
+            # Names are unique per owner, so an owned match is the Flight that MotherDuck reported.
+            if ids := self._list_owned_flight_ids(name):
+                return ids[0]
+        raise CommandError(
+            f"{error}. No Flight named {name!r} is listed for this identity, so its creation may still be in "
+            "progress. Next: wait a minute, then rerun the deployment."
+        ) from error
 
     def _deploy_flight(self, flight: dict[str, object], target: str, plan: PlanRecord) -> str | None:
         name = str(flight["name"])
@@ -3227,9 +3265,19 @@ class Deployer:
         raise CommandError(f"{function} repeated an ID while paging; the catalog changed, so retry")
 
     def _list_flight_ids(self, name: str) -> list[str]:
+        """Prefer the Flights of the current identity. An admin also sees everyone else's."""
+        if owned := self._list_owned_flight_ids(name):
+            return owned
         return [
             str(row[0])
             for row in self._list_all("MD_LIST_FLIGHTS", "flight_id, flight_name")
+            if row[1] == name
+        ]
+
+    def _list_owned_flight_ids(self, name: str) -> list[str]:
+        return [
+            str(row[0])
+            for row in self._list_all("MD_LIST_FLIGHTS", "flight_id, flight_name", ', "owner_only" := true')
             if row[1] == name
         ]
 
