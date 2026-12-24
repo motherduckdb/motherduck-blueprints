@@ -44,7 +44,15 @@ CI runs `scripts/check-version-available.sh` on every pull request and `main` pu
    git push origin refs/tags/vX.Y.Z
    ```
 
-4. Watch **Release MotherDuck Blueprints**. No approval is needed. Afterwards, check that the GitHub Release is marked Latest, `v0` points at the tag, and `motherduckdb/blueprints-template` has a `Generate template for vX.Y.Z` commit.
+   Claude Code cloud sessions cannot push tags. [Their GitHub proxy](https://code.claude.com/docs/en/cloud-environments#github-proxy) rejects anything other than a branch with HTTP 403. Run the **Cut Release** workflow instead, from any session or from the Actions tab:
+
+   ```bash
+   gh workflow run cut_release.yaml --ref main -f version=vX.Y.Z -f commit=FULL_MERGE_COMMIT_SHA
+   ```
+
+   It checks that the commit is on `main`, that the version and release notes match, that the tag is new, and that CI and the dry run from step 2 passed on that commit. It then waits for a `release-approval` reviewer, creates the annotated tag, and starts the release workflow. If the tag exists but its release did not start, run `gh workflow run release.yaml --ref vX.Y.Z`.
+
+4. Watch **Release MotherDuck Blueprints**. It needs no further approval. Afterwards, check that the GitHub Release is marked Latest, `v0` points at the tag, and `motherduckdb/blueprints-template` has a `Generate template for vX.Y.Z` commit.
 
 #### Local checks for the release candidate
 
@@ -62,6 +70,7 @@ make preview-smoke wikipedia-pageviews
 These GitHub settings are part of how the tooling repository works. Change them deliberately.
 
 - **Environments.** `motherduck-production` serves previews, preview cleanup, and production deploys. `motherduck-release` serves template publishing. Neither has required reviewers, so every run starts on its own. Do not add reviewers back without planning for the queue: a production run that waits for approval holds the `stable-prod` concurrency group, and later `main` deploys wait behind it (`queue: max` keeps every queued run). Push deploys only include the packages changed by their own push, so after a rejected or failed run, run **Deploy Blueprints** manually for `prod` to deploy every package.
+- **Release approval.** `release-approval` guards only the tag job in **Cut Release**. It needs at least one required reviewer and accepts deployments only from `main`. Self-review is allowed, because a cloud session starts the workflow as the maintainer who runs it. Agents must not approve the deployment themselves.
 - **Deployment token.** `MOTHERDUCK_TOKEN` is a repository secret for the production service account, so pull request previews from branches in this repository run with production credentials. This is an accepted trade-off for this repository. Customer repositories keep the token in the environment instead.
 - **Template token.** `BLUEPRINTS_TEMPLATE_PUSH_TOKEN` is a repository secret that can push to `motherduckdb/blueprints-template`. The template's own workflow check runs only after the push, because verifying on a candidate branch first would need more than push access.
 - **Protect main ruleset.** Changes to `main` need a pull request with no required approvals, and these CI checks must pass: `Validate and Smoke Test`, `Package CLI and Action`, `Workflow and Dependency Audit`, and `Python 3.10` to `Python 3.14`. Force pushes and deletion are blocked, and repository admins can bypass the ruleset. When you rename a CI job or change the Python matrix, update the ruleset in the same change, or pull requests wait for a check that never reports.

@@ -6,6 +6,9 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+- Maintainers can create a release tag from GitHub with the **Cut Release** workflow, which checks the commit and waits for approval. Use it from sessions that cannot push tags, such as Claude Code cloud sessions.
+- The package and action pins are updated to 0.14.1.
+
 ## v0.14.0 - 2026-12-24
 
 Sync with MotherDuck release `v2.0.1-2026-12-565`. Keep `schemaVersion: 1`. Follow the [upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0140) and run `make install-deploy` for MotherDuck CLI `v2.0.1-2026-12-537`.
