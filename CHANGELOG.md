@@ -12,6 +12,7 @@ Sync with MotherDuck release `v2.0.1-2026-12-565`. Keep `schemaVersion: 1`. Run 
 - Exports of a linked Flight record the folder, branch or tag, options and state under `githubLink` in the report and `import.json`, with a warning.
 - The docs explain [when to use a link and when to use Blueprints](docs/blueprint-yml-reference.md#flights-linked-to-github), and the [CLI command map](docs/motherduck-cli.md#command-map) covers the new `motherduck github` commands.
 - The package and action pins are updated to 0.14.0.
+- The local Dive preview lockfile moves `es-toolkit` to 1.54.0 for [GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877). Existing projects can [refresh the local preview](docs/tooling-and-schema-versioning.md#refresh-the-local-preview) to pick it up.
 
 ## v0.13.0 - 2026-12-17
 
