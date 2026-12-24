@@ -4,6 +4,10 @@ A SQL transformation project. A scheduled Flight reads the daily table that `wik
 
 Use it as the starting point for the most common pipeline shape after ingestion: raw data in one database, reporting tables in another, a dashboard on top.
 
+## Before you copy it
+
+Keep the starter `wikipedia-pageviews-ingest` package active. The example reads its `pageviews` output. The Flight attaches the source database directly, so the deployment identity needs access to that database. No external API credential is needed in this package.
+
 ```mermaid
 flowchart LR
   ingest[wikipedia-pageviews-ingest<br/>Flight] -->|pageviews_daily| source[(wikipedia_pageviews)]
@@ -26,7 +30,7 @@ flowchart LR
 ## Patterns to reuse
 
 - **Declare what you read.** The package lists the ingest output under `inputs`, and the Flight receives the database name as `${inputs.pageviews.database}`. Blueprints then deploys the producer first, and a pull-request preview reads the preview copy of the source instead of production.
-- **Replace, do not append.** Each run rebuilds the table with `CREATE OR REPLACE TABLE ... AS`. A rerun gives the same result, and a failed run leaves the previous table in place.
+- **Replace, do not append.** Each run rebuilds the table with `CREATE OR REPLACE TABLE ... AS`. Rebuilding from the same input avoids duplicate rows on retry.
 - **Check the source before replacing.** The Flight exits with an error when the source is empty, so a broken upstream load cannot blank the dashboard.
 - **Keep the work in SQL.** The Flight sends statements to MotherDuck and never pulls rows into Python.
 - **Do not name the database inside a view.** The Flight runs `USE <database>` and the view refers to `main.weekly_pageviews`. Readers attach a share under their own alias, so a view that names its database breaks for them.
@@ -39,13 +43,21 @@ flowchart LR
 The example needs the `wikipedia-pageviews-ingest` package, which ships as the starter.
 
 ```bash
-mkdir -p projects
-cp -R examples/pageviews-weekly-trends projects/pageviews-weekly-trends
-make validate
-make preview-smoke NAME=pageviews-weekly-trends
+(
+  set -e
+  if [ -e projects/pageviews-weekly-trends ] || [ -L projects/pageviews-weekly-trends ]; then
+    echo "projects/pageviews-weekly-trends already exists. Using that copy."
+  else
+    mkdir -p projects
+    cp -R examples/pageviews-weekly-trends projects/pageviews-weekly-trends
+  fi
+  make validate
+  make render-preview pageviews-weekly-trends
+  make preview-smoke pageviews-weekly-trends
+)
 ```
 
-Open a pull request to deploy a preview. To transform your own data, change the `inputs` entry and the SQL in `src/flight.py`.
+Open a pull request to deploy a preview. The preview runs the transformation once with the branch-scoped input and has no schedule. To transform your own data, change the `inputs` entry, the SQL in `src/flight.py`, and the chart queries in `src/dive.tsx` when the output shape changes. A run can incur MotherDuck usage charges.
 
 ## When to split it
 

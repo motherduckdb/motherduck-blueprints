@@ -103,7 +103,8 @@ def rebuild(con: duckdb.DuckDBPyConnection, source: str, target: str) -> int:
     step("weekly", "ok", rows=weekly_rows)
 
     step("trends", "running")
-    # Partial weeks would read as a drop in traffic, so trends use complete weeks only.
+    # Partial weeks would read as a drop in traffic, so trends use complete weeks only. The windows
+    # follow the calendar, so a skipped week is never presented as the previous one.
     con.execute(
         f"""
         CREATE OR REPLACE VIEW {target}.article_trends AS
@@ -112,17 +113,23 @@ def rebuild(con: duckdb.DuckDBPyConnection, source: str, target: str) -> int:
           article,
           week_start,
           views,
-          lag(views) OVER article_weeks AS previous_week_views,
+          max(views) OVER previous_week AS previous_week_views,
           round(
-            100.0 * (views - lag(views) OVER article_weeks) / nullif(lag(views) OVER article_weeks, 0), 1
+            100.0 * (views - max(views) OVER previous_week) / nullif(max(views) OVER previous_week, 0), 1
           )::DOUBLE AS week_over_week_pct,
-          round(avg(views) OVER (
-            PARTITION BY project, article ORDER BY week_start ROWS BETWEEN 3 PRECEDING AND CURRENT ROW
-          ))::BIGINT AS four_week_average,
+          round(avg(views) OVER last_four_weeks)::BIGINT AS four_week_average,
           transformed_at_utc
         FROM {target}.weekly_pageviews
         WHERE is_complete_week
-        WINDOW article_weeks AS (PARTITION BY project, article ORDER BY week_start)
+        WINDOW
+          previous_week AS (
+            PARTITION BY project, article ORDER BY week_start
+            RANGE BETWEEN INTERVAL 7 DAY PRECEDING AND INTERVAL 7 DAY PRECEDING
+          ),
+          last_four_weeks AS (
+            PARTITION BY project, article ORDER BY week_start
+            RANGE BETWEEN INTERVAL 21 DAY PRECEDING AND CURRENT ROW
+          )
         """
     )
     step("trends", "ok")

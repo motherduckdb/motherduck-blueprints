@@ -120,7 +120,9 @@ def test_installer_pins_runtime_without_credentials(tmp_path: Path, monkeypatch:
 
     installed = tmp_path / '.motherduck/bin/motherduck'
     monkeypatch.setattr(Path, 'home', lambda: tmp_path)
-    monkeypatch.setattr(motherduck_cli, 'executable', lambda: str(installed) if installed.exists() else None)
+    # A PATH entry with a redundant slash still selects the installed binary.
+    active = str(tmp_path) + '//.motherduck/bin/motherduck'
+    monkeypatch.setattr(motherduck_cli, 'executable', lambda: active if installed.exists() else None)
     contexts: list[object] = []
 
     def fake_urlopen(url: str, timeout: float, context: object = None) -> BytesIO:
@@ -146,7 +148,7 @@ def test_installer_pins_runtime_without_credentials(tmp_path: Path, monkeypatch:
             installed.parent.mkdir(parents=True)
             installed.touch()
             return subprocess.CompletedProcess(argv, 0, '')
-        assert argv == [str(installed), '--version']
+        assert argv in ([str(installed), '--version'], [active, '--version'])
         return subprocess.CompletedProcess(argv, 0, motherduck_cli.SUPPORTED_VERSION + '\n')
 
     monkeypatch.setattr(subprocess, 'run', run)

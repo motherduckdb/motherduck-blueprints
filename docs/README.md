@@ -1,12 +1,18 @@
-# Documentation index
+# MotherDuck Blueprints documentation
 
-Find the page for a task or an error. Each page stands on its own; start with the row that matches what you are doing.
+**New project?** [Try the Wikipedia dashboard](setup-your-repository.md) or [check the example locally](setup-your-repository.md#work-locally-optional) without a MotherDuck token.
+
+**Existing project?** [Import live resources](adopt-existing-resources.md), [add Blueprints to a repository](setup-your-repository.md#add-blueprints-to-an-existing-repository), or [upgrade to 0.14.0](tooling-and-schema-versioning.md#upgrade-to-0140).
 
 ## By task
 
 | I want to | Read |
 | --- | --- |
-| Deploy the first preview and production | [Set up your first deployment](setup-your-repository.md) |
+| See which packages are in this repository | [List packages and dependencies](repository-reference.md#list-packages) |
+| Deploy a native Flight folder from GitHub | [Pin a Flight to a commit](blueprint-yml-reference.md#github-flight-sources) |
+| Sync Flights from a branch and deploy Dives and the rest with Blueprints | [Sync Flights from GitHub](sync-flights-from-github.md) |
+| Inspect Flight hours by run | [Report Flight usage](repository-reference.md#flight-usage) |
+| Let a teammate see a private preview | [Grant access to the Dive and share](setup-your-repository.md#let-a-reviewer-open-the-preview) |
 | Fix a failed or stuck workflow run | [If something does not work](setup-your-repository.md#if-something-does-not-work) |
 | Look up a `blueprint.yml` field, default, or target override | [blueprint.yml reference](blueprint-yml-reference.md) |
 | Understand package layout, the dependency graph, targets, and local commands | [Repository reference](repository-reference.md) |
@@ -29,8 +35,10 @@ Find the page for a task or an error. Each page stands on its own; start with th
 | An error that ends with `see docs/breaking-changes.md#<entry>` | That entry in [breaking changes](breaking-changes.md). It gives the symptom, how to find affected files, and the fix. |
 | `Unknown field ... Did you mean ...` or a field that is rejected for one target | [blueprint.yml reference](blueprint-yml-reference.md), then [rendering](blueprint-yml-reference.md#rendering) for target overrides |
 | `MOTHERDUCK_TOKEN is required` or a rejected token | [If something does not work](setup-your-repository.md#if-something-does-not-work) |
+| `Verification found` or `Verification could not check` | [Check live grants and filters](breaking-changes.md#verify-managed-access) |
 | `Plan contains errors` for a share or input that is missing | [Inputs, outputs, and deployment graph](repository-reference.md#inputs-outputs-and-deployment-graph) |
 | `configured ... id is missing or inaccessible`, or an owner mismatch | [Check identity and settings](adopt-existing-resources.md#4-check-identity-and-settings-before-enabling-deployment) |
+| `linked to GitHub folder` in a plan | [Sync Flights from GitHub](sync-flights-from-github.md#if-something-does-not-work) |
 | `RBAC preflight failed` | [Roles](blueprint-yml-reference.md#roles) |
 | `refusing to delete preview ...` during cleanup | [Targets and safety](repository-reference.md#targets-and-safety) |
 | A production deploy failed, was rejected, or stays queued | [CI/CD](repository-reference.md#cicd) |
@@ -38,12 +46,6 @@ Find the page for a task or an error. Each page stands on its own; start with th
 
 ## For agents
 
-Read `AGENTS.md` at the repository root first. It lists the constraints that `validate`, `plan`, and `deploy` enforce and the order to work in. Then:
+Read the project's `AGENTS.md` before editing. Start with `make validate` and `.venv/bin/md-blueprints list --json` to identify the relevant packages and dependencies. Read their manifests and sources. Use the [field reference](blueprint-yml-reference.md) to review target overrides and the [command guide](repository-reference.md#local-commands) to distinguish local checks from live operations.
 
-1. Run `make validate` after every manifest or source edit. It needs no token and reports the file, resource, and target of each problem.
-2. For a field, read its section in the [blueprint.yml reference](blueprint-yml-reference.md) before editing. Defaults and target-override rules are stated per resource type.
-3. For a changed Dive, run `make preview-smoke NAME`.
-4. Before writing a new Flight, Dive, or Guide, read the closest [example](examples/README.md) and reuse its patterns.
-5. Run live commands (`plan`, `deploy`, `verify`, `cleanup`) only with the token of the intended target, and report the resource IDs the plan shows.
-
-Errors name the next step after `Next:`. Follow it before trying another approach.
+When handing off a change, identify the affected packages and the expected impact on schedules, data and access. Say which checks ran locally and which ran against MotherDuck.

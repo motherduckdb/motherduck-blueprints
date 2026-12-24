@@ -31,6 +31,10 @@ From the repository root:
 
 This is a dry run. It fetches all three catalogs visible to that identity, follows pagination to the end, reads exact source versions, and validates the proposed packages in a temporary directory. The output is an inventory of IDs, owners, versions, package paths, and warnings; it does not print source code or configuration values.
 
+A Flight version read from GitHub can include `sourceOrigin.github` in this report and `import.json`. It identifies the original repository, folder, ref, commit and tree when available. This describes one version. If the Flight is linked to GitHub, `githubLink` separately records the folder, branch or tag, options and state of the link. While that link is active, pushes update the Flight and [Blueprints refuses to deploy it](blueprint-yml-reference.md#flights-linked-to-github). The imported package contains disabled local files. Enabling them writes a version without GitHub provenance. To keep GitHub as the source, retain the stable ID and owner, replace the local source and settings fields with [a pinned GitHub source](blueprint-yml-reference.md#github-flight-sources) and review any competing automation first.
+
+MotherDuck's command menu can rename a Flight, Dive or Guide. If a managed object was renamed in the web app, check its UUID before deploying. An unbound name lookup can propose a new object under the old name.
+
 For selected objects, repeat `--resource`:
 
 ```bash

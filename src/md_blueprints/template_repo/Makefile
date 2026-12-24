@@ -26,7 +26,8 @@ endif
 ifneq ($(findstring :,$(NAME_WORDS))$(findstring %,$(NAME_WORDS)),)
 $(error "$(NAME_WORDS)" is not a valid name. Names are lowercase slugs using a-z, 0-9, and hyphens)
 endif
-ifneq ($(filter $(NAME_WORDS),$(shell sed -n 's/^\([a-zA-Z0-9_.-]*\):.*/\1/p' $(lastword $(MAKEFILE_LIST)))),)
+# "list" was a valid positional package name before the list target was added.
+ifneq ($(filter $(filter-out list,$(NAME_WORDS)),$(shell sed -n 's/^\([a-zA-Z0-9_.-]*\):.*/\1/p' $(lastword $(MAKEFILE_LIST)))),)
 $(error "$(NAME_WORDS)" is also a make target. Use make $(NAME_GOAL) NAME=$(NAME_WORDS))
 endif
 override NAME := $(NAME_WORDS)
@@ -131,6 +132,12 @@ new-project: $(CLI) ## Scaffold a complete Flight + share + Dive project (NAME=<
 	$(CLI) new project "$(NAME)"
 
 ##@ Check without contacting MotherDuck
+
+ifeq ($(filter $(NAME_GOAL),$(NAME_TARGETS)),)
+.PHONY: list
+list: $(CLI) ## List local packages, declared resources and dependencies without a token
+	@$(CLI) list
+endif
 
 .PHONY: validate
 validate: $(CLI) ## Validate all blueprint manifests without contacting MotherDuck

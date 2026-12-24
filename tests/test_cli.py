@@ -275,3 +275,14 @@ def test_changed_notes_that_no_base_lists_every_package(capsys: pytest.CaptureFi
     assert cli.main(["changed", "--root", root, "--all", "--json"]) == 0
     captured = capsys.readouterr()
     assert captured.out.strip() == '["simple-dive"]' and captured.err == ""
+
+
+def test_legacy_root_before_command_accepts_a_directory_named_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from md_blueprints.init import run_init
+
+    run_init(tmp_path / "list")
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["--root", "list", "validate"]) == 0
+    assert "Validation passed for 2 blueprint(s)." in capsys.readouterr().out

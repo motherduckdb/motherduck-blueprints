@@ -27,6 +27,7 @@
   "template_repo/docs/motherduck-cli.md": "docs/motherduck-cli.md",
   "template_repo/docs/repository-reference.md": "docs/repository-reference.md",
   "template_repo/docs/setup-your-repository.md": "docs/setup-your-repository.md",
+  "template_repo/docs/sync-flights-from-github.md": "docs/sync-flights-from-github.md",
   "template_repo/docs/tooling-and-schema-versioning.md": "docs/tooling-and-schema-versioning.md",
   "template_repo/docs/use-with-terraform.md": "docs/use-with-terraform.md",
   "template_repo/examples/data-freshness-monitor/README.md": "examples/data-freshness-monitor/README.md",

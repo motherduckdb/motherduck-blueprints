@@ -4,6 +4,10 @@ The starter Flight. It loads daily pageviews for a list of Wikipedia articles fr
 
 Use it as the pattern for loading any HTTP API on a schedule.
 
+## Before you copy it
+
+The source calls the public Wikimedia API and needs no external credential. The default Flight loads `en.wikipedia.org` for three articles and the last 30 complete days. It creates or updates the `wikipedia_pageviews` database and share. Each run can incur MotherDuck usage charges.
+
 ## What it deploys
 
 - Flight `wikipedia-pageviews`: runs daily at 06:17 UTC and once on every deploy.
@@ -34,7 +38,21 @@ Edit `variables` in `blueprint.yml`:
 
 ## Work on it
 
-Edit `blueprint.yml` for deployment settings and `src/flight.py` for the load. Run `make validate` from the repository root. Start the first example pull request by changing this package, so production deploys the data before the dashboard.
+Edit `blueprint.yml` for deployment settings and `src/flight.py` for the load. The starter repository already contains this package. Run these commands from its root:
+
+```bash
+(
+  set -e
+  if [ ! -d flights/wikipedia-pageviews-ingest ]; then
+    echo "flights/wikipedia-pageviews-ingest is missing from this starter repository."
+  else
+    make validate
+    make render-preview wikipedia-pageviews-ingest
+  fi
+)
+```
+
+Start the first example pull request by changing this package, so production deploys the data before the dashboard.
 
 Next steps built on this data: a [SQL transformation](../../examples/pageviews-weekly-trends/README.md), an [hourly freshness monitor](../../examples/data-freshness-monitor/README.md), and a [Guide](../../examples/pageviews-guide/README.md). See the [walkthrough](../../docs/examples/wikipedia-pageviews.md) for how selection and previews behave.
 

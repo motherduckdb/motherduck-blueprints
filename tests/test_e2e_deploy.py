@@ -368,6 +368,54 @@ def test_flight_runtime_and_instance_size_reach_motherduck(starter: Path, md_cli
     assert not any("pragma_version()" in query or "MD_UPDATE_FLIGHT" in query for query in fake.queries())
 
 
+@pytest.mark.parametrize("owned", [True, False])
+def test_a_same_named_flight_of_another_owner_is_never_a_match(starter: Path, md_cli: Cli, owned: bool) -> None:
+    # An admin deployment identity lists every Flight in the organization.
+    fake = md_cli.fake
+    other = "00000000-0000-0000-0000-000000000801"
+    own = "00000000-0000-0000-0000-000000000802"
+    flights = {other: {"name": "wikipedia-pageviews", "owner": "someone@example.test", "schedule": ""}}
+    if owned:
+        flights[own] = {"name": "wikipedia-pageviews", "owner": "ci@example.test", "schedule": ""}
+    fake.seed(flights=flights)
+
+    result = md_cli.run("deploy", "--root", str(starter))
+    changed = [query for query in fake.queries() if "MD_UPDATE_FLIGHT" in query or "MD_CREATE_" in query]
+    if owned:
+        assert result.returncode == 0, result
+        assert any(own in query for query in changed) and not any(other in query for query in changed)
+    else:
+        assert result.returncode != 0 and "belongs to another owner" in result.stderr + result.stdout
+        assert changed == []
+
+
+def test_an_uppercase_id_binds_the_same_flight(starter: Path, md_cli: Cli) -> None:
+    fake = md_cli.fake
+    flight_id = "00000000-0000-0000-0000-000000000abc"
+    fake.seed(flights={flight_id: {"name": "old name", "owner": "ci@example.test", "schedule": ""}})
+    flight_target(starter, "prod", id=flight_id.upper())
+    md_cli.ok("deploy", "--root", str(starter))
+    assert fake.state()["flights"][flight_id]["name"] == "wikipedia-pageviews"
+
+
+def test_a_name_shared_with_a_bound_flight_is_rejected(starter: Path, md_cli: Cli) -> None:
+    flight_target(starter, "prod", id="00000000-0000-0000-0000-000000000abc")
+    source = starter / "flights/wikipedia-pageviews-ingest"
+    shutil.copytree(source, starter / "flights/copy")
+
+    def rename(data: dict[str, Any]) -> None:
+        data["name"] = "copy"
+        data["resources"].pop("shares", None)
+        data.pop("outputs", None)
+        data["resources"]["flights"]["pageviews_loader"]["config"] = {}
+        data["resources"]["flights"]["pageviews_loader"]["targets"].pop("prod")
+        data["resources"]["flights"]["pageviews_loader"]["targets"]["preview"]["name"] = "copy:${target.branch}"
+
+    edit_yaml(starter / "flights/copy/blueprint.yml", rename)
+    result = md_cli.run("validate", "--root", str(starter))
+    assert result.returncode != 0 and "#name-shared-with-bound-resource" in result.stderr
+
+
 def test_roles_and_share_grants_reconcile_with_authoritative_revocations(starter: Path, md_cli: Cli) -> None:
     fake = md_cli.fake
     write_yaml(starter / "roles/finance-team/blueprint.yml", {
@@ -530,7 +578,7 @@ def test_flight_run_grants_reconcile_case_insensitively_and_revoke_only_when_aut
     assert "current grants could not be read at plan time" in flight["notes"]
 
 
-def test_dive_read_grants_reconcile_and_revoke_the_default_organization_grant_only_when_authoritative(
+def test_dive_read_grants_revoke_existing_organization_grant_only_when_authoritative(
     starter: Path, md_cli: Cli,
 ) -> None:
     fake = md_cli.fake
@@ -540,16 +588,14 @@ def test_dive_read_grants_reconcile_and_revoke_the_default_organization_grant_on
         edit_yaml(starter / DASHBOARD, lambda data: data["resources"]["dives"]["pageviews"].update(grants=grants))
 
     grant(roles=["analysts"])
-    # An organization exempt from private-by-default still gets an organization grant on a new Dive.
-    fake.seed(roles={"analysts": {}}, dive_organization_grant_by_default=True)
+    fake.seed(roles={"analysts": {}})
     dive = records(md_cli.ok("plan", "--root", str(starter), "--json"))[dive_key]
     assert dive["action"] == "create" and "will grant read to: role analysts" in dive["notes"]
 
     md_cli.ok("deploy", "--root", str(starter))
     dive_id = fake.ids("dives")["Wikipedia Pageviews"]
     assert f"GRANT READ ON DIVE '{dive_id}' TO ROLE \"analysts\";" in fake.queries()
-    # Additive mode keeps the organization grant MotherDuck gives a new Dive in an exempt organization.
-    assert sorted(fake.state()["dive_grantees"][dive_id]) == [["analysts", "role"], ["fake org", "organization"]]
+    assert fake.state()["dive_grantees"][dive_id] == [["analysts", "role"]]
 
     # Names match without regard to case, so a second deploy changes nothing.
     fake.seed(dive_grantees={dive_id: [["Analysts", "role"], ["fake org", "organization"], ["ops", "user"]]})
@@ -606,6 +652,7 @@ def test_new_dive_without_grants_is_flagged_and_left_private(starter: Path, md_c
     ))
     dive = records(md_cli.ok("plan", "--root", str(starter), "--json"))[("wikipedia-pageviews", "dive", "pageviews")]
     assert "no grants declared: MotherDuck makes a new Dive readable only by its owner" in dive["notes"]
+    assert "unless" not in dive["notes"]
 
     md_cli.ok("deploy", "--root", str(starter))
     dive_id = fake.ids("dives")["Wikipedia Pageviews"]
@@ -624,13 +671,13 @@ def test_new_dive_with_authoritative_grants_starts_without_the_organization_gran
     edit_yaml(starter / DASHBOARD, lambda data: data["resources"]["dives"]["pageviews"].update(
         grants={"roles": ["analysts"], "mode": "authoritative"},
     ))
-    fake.seed(roles={"analysts": {}}, dive_organization_grant_by_default=True)
+    fake.seed(roles={"analysts": {}})
     dive = records(md_cli.ok("plan", "--root", str(starter), "--json"))[("wikipedia-pageviews", "dive", "pageviews")]
-    assert "will revoke the organization read grant if MotherDuck gives the new Dive one" in dive["notes"]
+    assert "will grant read to: role analysts" in dive["notes"] and "will revoke" not in dive["notes"]
 
     md_cli.ok("deploy", "--root", str(starter))
     dive_id = fake.ids("dives")["Wikipedia Pageviews"]
-    assert f"REVOKE READ ON DIVE '{dive_id}' FROM ORGANIZATION;" in fake.queries()
+    assert not any("REVOKE READ ON DIVE" in query for query in fake.queries())
     assert fake.state()["dive_grantees"][dive_id] == [["analysts", "role"]]
 
 
@@ -796,3 +843,97 @@ def test_guide_grants_fail_before_any_writes_and_verify_after_deploy(starter: Pa
 def test_guide_organization_access_is_only_declared_in_access(starter: Path, md_cli: Cli) -> None:
     write_guide(starter, "runbook", {"title": "Runbook", "grants": {"organization": True}})
     assert "Unknown field 'organization'" in md_cli.fails("validate", "--root", str(starter)).stderr
+
+
+def test_plan_resolves_a_shared_input_once_and_deploy_refreshes_it(starter: Path, md_cli: Cli) -> None:
+    fake = md_cli.fake
+
+    def lookups() -> list[str]:
+        return [q for q in fake.queries() if q.startswith("SELECT url FROM MD_LIST_DATABASE_SHARES()")]
+
+    # The producer and consumer see the same missing share during preflight.
+    md_cli.ok("plan", "--root", str(starter), MOCK_SHARE_MISSING="true")
+    assert len(lookups()) == 1
+    fake.clear_log()
+    md_cli.ok("deploy", "--root", str(starter))
+    # One preflight lookup, two live deploy reads (publish and mount), one fresh postcheck.
+    assert len(lookups()) == 4
+
+
+def test_ignored_object_grants_fail_postcheck_and_read_only_verification(starter: Path, md_cli: Cli) -> None:
+    fake = md_cli.fake
+    fake.seed(ignore_object_grants=True)
+    flight_target(starter, "prod", grants={"organization": True})
+    args = ("--root", str(starter))
+    failed = md_cli.fails("deploy", *args)
+    assert "Deployment applied, but verification failed" in failed.stderr
+    assert "nothing was changed" not in failed.stderr
+    assert "wikipedia-pageviews-ingest.flight.pageviews_loader" in failed.stderr
+    assert "will grant run to: organization" in failed.stderr
+    assert "wikipedia-pageviews.dive.pageviews" in failed.stderr
+    assert "will grant read to: organization" in failed.stderr
+    assert "#verify-managed-access" in failed.stderr
+    fake.clear_log()
+    assert "#verify-managed-access" in md_cli.fails("verify", *args).stderr
+    assert fake.mutations() == []
+
+    fake.seed(ignore_object_grants=False)
+    md_cli.ok("deploy", *args)
+    dive_id = fake.ids("dives")["Wikipedia Pageviews"]
+    fake.seed(dive_grantees={dive_id: [["fake org", "organization"], ["other", "user"]]})
+    fake.clear_log()
+    md_cli.ok("verify", *args)
+    edit_yaml(starter / DASHBOARD, lambda data: data["resources"]["dives"]["pageviews"]["grants"].update(
+        mode="authoritative",
+    ))
+    assert "will revoke read from: user other" in md_cli.fails("verify", *args).stderr
+    fake.seed(failures={"md_list_dive_grantees": "permission denied"})
+    assert "could not list read grants" in md_cli.fails("verify", *args).stderr
+    assert fake.mutations() == []
+
+
+def test_verify_detects_guide_organization_access_and_share_policy_drift(starter: Path, md_cli: Cli) -> None:
+    fake = md_cli.fake
+    args = ("--root", str(starter))
+    write_guide(starter, "runbook", {"title": "Runbook", "deploy": True, "access": "organization"})
+    fake.seed(roles={"analysts": {}})
+    edit_yaml(starter / INGEST, lambda data: data["resources"]["shares"]["pageviews"].update(
+        includePattern=["reporting.*"], grants={"roles": ["analysts"]},
+    ))
+    md_cli.ok("deploy", *args)
+    guides = fake.state()["guides"]
+    guides[fake.ids("guides")["Runbook"]]["access"] = "user"
+    fake.seed(guides=guides, share_patterns={}, share_grantees={})
+    fake.clear_log()
+    failed = md_cli.fails("verify", *args)
+    assert "access is user, expected organization" in failed.stderr
+    assert "include pattern changes from unfiltered to [reporting.*]" in failed.stderr
+    assert "will grant: role analysts" in failed.stderr
+    assert "#verify-managed-access" in failed.stderr
+    assert fake.mutations() == []
+    md_cli.ok("deploy", *args)
+    md_cli.ok("verify", *args)
+
+
+def test_validate_and_doctor_flag_restricted_mount_grant_gaps_by_target(starter: Path, md_cli: Cli) -> None:
+    args = ("--root", str(starter))
+    edit_yaml(starter / DASHBOARD, lambda data: data["resources"]["dives"]["pageviews"]["targets"]["preview"].update(
+        grants={"roles": ["analysts"], "users": ["alex"], "organization": True},
+    ))
+    edit_yaml(starter / INGEST, lambda data: data["resources"]["shares"]["pageviews"]["targets"]["preview"].update(
+        grants={"roles": ["Analysts"]},
+    ))
+    for text in (
+        md_cli.ok("validate", *args).stderr,
+        md_cli.ok("doctor", "--offline", *args).stdout,
+    ):
+        assert "preview: wikipedia-pageviews.dives.pageviews grants read to user alex, the organization" in text
+        assert "restricted share 'wikipedia_pageviews_preview_feature_mock_test'" in text
+        assert "alias 'wikipedia_pageviews'" in text
+        assert "role analysts" not in text
+    assert "restricted share" not in md_cli.ok("validate", "--target", "prod", *args).stderr
+    edit_yaml(starter / DASHBOARD, lambda data: data["resources"]["dives"]["pageviews"]["targets"]["preview"].update(
+        grants={"roles": ["analysts"], "organization": False},
+    ))
+    assert "restricted share" not in md_cli.ok("validate", *args).stderr
+    assert md_cli.fake.queries() == []

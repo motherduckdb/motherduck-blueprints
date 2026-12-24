@@ -1058,9 +1058,12 @@ def test_name_lookups_read_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
     assert deployer._list_guide_ids("Notes", "") == ["g1", "g3"]
     assert deployer._list_guide_ids("Notes", "finance") == ["g2"]
     assert statements[:3] == [
-        'SELECT flight_id, flight_name FROM MD_LIST_FLIGHTS("limit" := 2::UINTEGER, "offset" := 0::UINTEGER)',
-        'SELECT flight_id, flight_name FROM MD_LIST_FLIGHTS("limit" := 2::UINTEGER, "offset" := 2::UINTEGER)',
-        'SELECT flight_id, flight_name FROM MD_LIST_FLIGHTS("limit" := 2::UINTEGER, "offset" := 3::UINTEGER)',
+        'SELECT flight_id, flight_name FROM MD_LIST_FLIGHTS("limit" := 2::UINTEGER, "offset" := 0::UINTEGER, '
+        '"owner_only" := true)',
+        'SELECT flight_id, flight_name FROM MD_LIST_FLIGHTS("limit" := 2::UINTEGER, "offset" := 2::UINTEGER, '
+        '"owner_only" := true)',
+        'SELECT flight_id, flight_name FROM MD_LIST_FLIGHTS("limit" := 2::UINTEGER, "offset" := 3::UINTEGER, '
+        '"owner_only" := true)',
     ]
 
 
@@ -1297,11 +1300,14 @@ def test_plan_scans_each_catalog_list_once(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(deployer, "_query_rows", rows)
     with deployer._catalog_snapshot():
         assert deployer._list_flight_ids("loader") == ["f1"]
+        assert deployer._list_flight_ids("loader") == ["f1"]
+        # Two pages of owned Flights, then two pages of everything this identity can see.
         assert deployer._list_flight_ids("other") == []
-    assert len([statement for statement in statements if "MD_LIST_FLIGHTS" in statement]) == 2
+        assert deployer._list_flight_ids("other") == []
+    assert len([statement for statement in statements if "MD_LIST_FLIGHTS" in statement]) == 4
     # Outside a plan every lookup reads live state again, for example after a create.
     assert deployer._list_flight_ids("loader") == ["f1"]
-    assert len([statement for statement in statements if "MD_LIST_FLIGHTS" in statement]) == 4
+    assert len([statement for statement in statements if "MD_LIST_FLIGHTS" in statement]) == 6
 
 
 def test_plan_errors_list_one_resource_per_line() -> None:
@@ -1528,3 +1534,57 @@ def test_preflight_stops_a_dive_whose_source_cannot_take_the_rendered_mounts(tmp
     # With no mounts nothing is written into the source, so both are deployed as before.
     preflight(bundled, [])
     preflight(both + component, [])
+
+
+@pytest.mark.parametrize("rows", [[], [(None,), (None,)]])
+def test_unreadable_share_is_not_a_confirmed_filter_reset(
+    monkeypatch: pytest.MonkeyPatch, rows: list[tuple[object, ...]],
+) -> None:
+    deployer = Deployer(Project(FIXTURES / "complex"))
+    monkeypatch.setattr(deployer, "_query_rows", lambda query: rows)
+    action, note = deployer._managed_share_plan({"name": "events", "includePattern": None})
+    assert action == "update" and "missing-share-filter-row" in note
+    monkeypatch.setattr(deployer, "_query_rows", lambda query: [(None,)])
+    assert deployer._managed_share_plan({"name": "events", "includePattern": None})[0] == "present"
+
+
+def flight_deployer(monkeypatch: pytest.MonkeyPatch, listed: list[list[str]]) -> tuple[Deployer, list[str]]:
+    """A deployer whose Flight create reports an existing name, as after a retried request."""
+    deployer = Deployer(Project(FIXTURES / "complex"))
+    statements: list[str] = []
+
+    def sql(statement: str) -> str:
+        statements.append(statement)
+        if "MD_CREATE_FLIGHT" in statement:
+            raise CommandError('MotherDuck SQL failed: Catalog Error: Flight with name "loader%20x" already exists')
+        if '"schedule_cron" =>' in statement:
+            raise CommandError("MotherDuck SQL failed: Cannot clear schedule: Flight has no schedule")
+        return ""
+
+    monkeypatch.setattr(deployer, "_sql", sql)
+    monkeypatch.setattr(deployer, "_list_owned_flight_ids", lambda name: listed.pop(0) if listed else [])
+    monkeypatch.setattr("md_blueprints.deploy.time.sleep", lambda seconds: None)
+    return deployer, statements
+
+
+FLIGHT_SOURCE: dict[str, object] = {"name": "loader x", "sourcePath": "main.py", "requirementsPath": "requirements.txt"}
+
+
+def test_a_create_that_already_succeeded_continues_with_that_flight(monkeypatch: pytest.MonkeyPatch) -> None:
+    deployer, statements = flight_deployer(monkeypatch, [[], ["f1"]])
+    record = PlanRecord("ops", "flight", "loader", "loader x", "create", False, None)
+
+    assert deployer._sync_local_flight(FLIGHT_SOURCE, record, "MAP {}") == "f1"
+    assert [("MD_CREATE_FLIGHT" in s, "MD_UPDATE_FLIGHT" in s) for s in statements] == [
+        (True, False), (False, True), (False, True),
+    ]
+    assert "'f1'::UUID" in statements[-1] and '"schedule_cron"' not in statements[-1]
+
+
+def test_a_blocked_create_without_an_owned_flight_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    deployer, statements = flight_deployer(monkeypatch, [])
+    record = PlanRecord("ops", "flight", "loader", "loader x", "create", False, None)
+
+    with pytest.raises(CommandError, match="already exists.*rerun the deployment"):
+        deployer._sync_local_flight(FLIGHT_SOURCE, record, "MAP {}")
+    assert not any("MD_UPDATE_FLIGHT" in statement for statement in statements)

@@ -696,6 +696,9 @@ def test_target_mode_must_be_preview_or_production(tmp_path: Path) -> None:
     ("17 6 * * *", True), ("*/15 * * * *", True), ("0 9-17/2 * * 1-5", True), ("0 0 1,15 * 7", True),
     ("0 6 * *", False), ("99 99 * * *", False), ("0 6 * * MON", False), ("0 6 * * 1-2-3", False),
     ("*/0 * * * *", False), ("0 9-17/0 * * *", False),
+    ("*/ * * * *", False), ("5/ * * * *", False), ("\u00b2 * * * *", False), ("30-10 * * * *", False),
+    ("0 0 31 2 *", False), ("0 0 30,31 2 *", False), ("0 0 31 4,6,9,11 *", False), ("0 0 31 4/2 *", True),
+    ("0 0 29 2 *", True), ("0 0 31 2 1", True), ("0 0 31 */2 *", True), ("0 0 */31 2 *", True), ("5-5 * * * *", True),
 ])
 def test_schedule_cron_is_checked_field_by_field(schedule: str, accepted: bool) -> None:
     from md_blueprints.project import cron_problem
@@ -793,3 +796,23 @@ resources:
     else:
         with pytest.raises(ValidationError, match=error):
             Project(tmp_path).validate(targets=["preview"], branch=branch)
+
+
+def test_validation_renders_each_target_once_and_never_reuses_another_branch(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from md_blueprints.diagnostics import validation_warnings
+
+    project = write_staging_share_project(tmp_path, staging_share_name="shared_data_staging")
+    with patch.object(project, "render_all", wraps=project.render_all) as render:
+        targets = project.validated_targets(branch="feature/one")
+        validation_warnings(project, targets)
+    assert sorted(call.args[0] for call in render.call_args_list) == ["preview", "prod", "staging"]
+    assert targets["preview"][0].shares["data"]["name"] == "shared_data_preview_feature_one"
+    targets["prod"][0].shares["data"]["name"] = "mutated"
+    fresh = project.validated_targets(branch="feature/two")
+    assert fresh["prod"][0].shares["data"]["name"] == "shared_data"
+    assert fresh["preview"][0].shares["data"]["name"] == "shared_data_preview_feature_two"
+    assert project.validate()
+    with pytest.raises(ValidationError, match="Preview target requires --branch"):
+        project.validated_targets(["preview"])

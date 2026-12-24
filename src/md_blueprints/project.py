@@ -36,6 +36,23 @@ RESOURCE_DEFINITIONS = {
 }
 
 
+def github_flight_source(github: dict[str, object]) -> str:
+    """Format the native owner/repo@commit[:folder] argument. Never deploy a moving ref."""
+    repo = str(github["repository"])
+    commit = str(github["commit"])
+    path = str(github.get("path", ""))
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or {".", ".."}.intersection(repo.split("/")):
+        raise ValidationError("github.repository must be owner/repository")
+    if not re.fullmatch(r"[a-fA-F0-9]{40}", commit):
+        raise ValidationError("github.commit must be a full 40-character Git commit SHA")
+    if path and (
+        path.strip() != path or any(part in {"", ".", ".."} for part in path.split("/"))
+        or not path.isprintable() or "\\" in path
+    ):
+        raise ValidationError("github.path must be a relative folder without empty, . or .. segments")
+    return f"{repo}@{commit.lower()}" + (f":{path}" if path else "")
+
+
 class CommandError(Exception):
     pass
 
@@ -212,6 +229,17 @@ class Project:
         self._topological_names = self._topological_sort()
 
     def validate(self, targets: list[str] | None = None, *, branch: str | None = None) -> bool:
+        self.validated_targets(targets, branch=branch, allow_placeholder=True)
+        return True
+
+    def validated_targets(
+        self, targets: list[str] | None = None, *, branch: str | None = None, allow_placeholder: bool = False,
+    ) -> dict[str, list[RenderedBlueprint]]:
+        """Render once per target for this validation and its caller, including comparison targets.
+
+        A placeholder branch is safe only for offline validation. Never retain mutable
+        render results across calls, where the branch or source files can change.
+        """
         target_names = targets or self.target_names()
         if not self.blueprints:
             raise ValidationError(
@@ -219,9 +247,17 @@ class Project:
                 "make new-project NAME=<name> (md-blueprints new project <name>), or check the include patterns."
             )
 
+        preview_branch = branch or ("feature/mock-test" if allow_placeholder else None)
+        by_target: dict[str, list[RenderedBlueprint]] = {}
+
+        def render(target: str) -> list[RenderedBlueprint]:
+            if target not in by_target:
+                by_target[target] = self.render_all(target, branch=preview_branch if target == "preview" else None)
+            return by_target[target]
+
         for target in target_names:
-            rendered_branch = (branch or "feature/mock-test") if target == "preview" else None
-            rendered = self.render_all(target, branch=rendered_branch)
+            rendered_branch = preview_branch if target == "preview" else None
+            rendered = render(target)
             self._validate_uniqueness(
                 target, rendered, placeholder_branch=rendered_branch if target == "preview" and not branch else None,
             )
@@ -237,13 +273,13 @@ class Project:
                 stable_target = self.preview_stable_target()
                 self._validate_preview_separation(
                     rendered,
-                    self.render_all(stable_target),
+                    render(stable_target),
                     stable_target=stable_target,
                 )
 
         if self.has_target("staging") and ({"staging", "prod"} & set(target_names)):
-            self._validate_staging_share_separation()
-        return True
+            self._validate_staging_share_separation(render("staging"), render("prod"))
+        return by_target
 
     def render_all(
         self,
@@ -255,8 +291,12 @@ class Project:
     ) -> list[RenderedBlueprint]:
         """Render blueprints. ``slug_override`` replaces ``target.branch_slug`` (legacy cleanup only)."""
         selected = {blueprint.name for blueprint in self._select_blueprints(names)}
+        # Inputs need their producers rendered first, but not the producers' other consumers.
+        needed = self._graph_closure(selected, self.dependencies) if names else selected
         rendered: dict[str, RenderedBlueprint] = {}
         for name in self._topological_names:
+            if name not in needed:
+                continue
             blueprint = self._blueprints_by_name[name]
             rendered[name] = self._render_blueprint(
                 blueprint,
@@ -775,41 +815,59 @@ class Project:
         flights = self._render_resources(
             resources_node.get("flights", {}), target, context, blueprint=blueprint, group="flights"
         )
-        for flight in flights.values():
-            flight["sourcePath"] = str(
-                require_within(
-                    blueprint.dir / str(flight["source"]),
-                    blueprint.dir,
-                    f"Flight source for {blueprint.name}",
-                )
-            )
-            flight["requirementsPath"] = str(
-                require_within(
-                    blueprint.dir / str(flight["requirements"]),
-                    blueprint.dir,
-                    f"Flight requirements for {blueprint.name}",
-                )
-            )
-            if flight.get("chart"):
-                flight["chartPath"] = str(
+        for key, flight in flights.items():
+            github = flight.get("github")
+            if isinstance(github, dict):
+                # Reject conflicting declarations before adding local-file defaults.
+                conflicts = {
+                    "source", "requirements", "chart", "config", "secrets", "accessTokenName",
+                    "instanceType", "maxRuntimeSec", "scheduleCron", "manageSchedule",
+                }.intersection(flight)
+                if conflicts:
+                    raise ValidationError(
+                        f"{blueprint.name}.flights.{key}.github cannot be combined with {', '.join(sorted(conflicts))}"
+                    )
+                try:
+                    github_flight_source(github)
+                except ValidationError as exc:
+                    raise ValidationError(f"{blueprint.name}.flights.{key} for {target}: {exc}") from exc
+                if target == "preview":
+                    github["includeSchedule"] = False
+            else:
+                flight["sourcePath"] = str(
                     require_within(
-                        blueprint.dir / str(flight["chart"]),
+                        blueprint.dir / str(flight["source"]),
                         blueprint.dir,
-                        f"Flight chart for {blueprint.name}",
+                        f"Flight source for {blueprint.name}",
                     )
                 )
-            policies = target_settings.get("policies", {})
-            if target == "preview" and isinstance(policies, dict) and policies.get("disableSchedules") is True:
-                flight["scheduleCron"] = ""
-            config = flight.get("config", {})
-            flight["config"] = {
-                str(key): config_value(value) for key, value in (config if isinstance(config, dict) else {}).items()
-            }
-            flight.setdefault("secrets", [])
-            flight.setdefault("accessTokenName", "")
-            flight.setdefault("scheduleCron", "")
-            if "maxRuntimeSec" in flight:
-                flight["maxRuntimeSec"] = int(str(flight["maxRuntimeSec"]))  # validated by _render_resources
+                flight["requirementsPath"] = str(
+                    require_within(
+                        blueprint.dir / str(flight["requirements"]),
+                        blueprint.dir,
+                        f"Flight requirements for {blueprint.name}",
+                    )
+                )
+                if flight.get("chart"):
+                    flight["chartPath"] = str(
+                        require_within(
+                            blueprint.dir / str(flight["chart"]),
+                            blueprint.dir,
+                            f"Flight chart for {blueprint.name}",
+                        )
+                    )
+                policies = target_settings.get("policies", {})
+                if target == "preview" and isinstance(policies, dict) and policies.get("disableSchedules") is True:
+                    flight["scheduleCron"] = ""
+                config = flight.get("config", {})
+                flight["config"] = {
+                    str(key): config_value(value) for key, value in (config if isinstance(config, dict) else {}).items()
+                }
+                flight.setdefault("secrets", [])
+                flight.setdefault("accessTokenName", "")
+                flight.setdefault("scheduleCron", "")
+                if "maxRuntimeSec" in flight:
+                    flight["maxRuntimeSec"] = int(str(flight["maxRuntimeSec"]))  # validated by _render_resources
             flight["runOnDeploy"] = flight.get("runOnDeploy", False)
             flight["waitForRun"] = flight.get("waitForRun", False)
             grants = flight.get("grants")
@@ -983,6 +1041,13 @@ class Project:
                 f"{location}{label} is invalid for target {target!r} after applying targets.{target} "
                 f"overrides and templates: {exc}"
             ) from exc
+        # MotherDuck returns lowercase, hyphenated ids, and every later comparison is textual.
+        if resource.get("id"):
+            resource["id"] = str(UUID(str(resource["id"])))
+        references = resource.get("references")
+        for reference in references if isinstance(references, list) else []:
+            if isinstance(reference, dict) and reference.get("uuid"):
+                reference["uuid"] = str(UUID(str(reference["uuid"])))
 
     def _extract_variable_values(self, variables: object) -> dict[str, object]:
         if not isinstance(variables, dict):
@@ -1045,6 +1110,31 @@ class Project:
             ],
         }
         problems: list[str] = []
+        # A resource without an id is found by name, so it would also update a bound resource with that name.
+        named: dict[str, list[tuple[object, str, bool]]] = {
+            "Flight name": [
+                (flight["name"], f"{bp.name}.flights.{key}", bool(flight.get("id")))
+                for bp in rendered_blueprints for key, flight in bp.flights.items() if flight.get("deploy") is not False
+            ],
+            "Dive title": [
+                (dive["title"], f"{bp.name}.dives.{key}", bool(dive.get("id")))
+                for bp in rendered_blueprints for key, dive in bp.dives.items() if dive.get("deploy") is not False
+            ],
+            "Guide topic/title": [
+                (f"{guide.get('topic', '')}\0{guide['title']}", f"{bp.name}.guides.{key}", bool(guide.get("id")))
+                for bp in rendered_blueprints for key, guide in bp.guides.items() if guide.get("deploy")
+            ],
+        }
+        for label, entries in named.items():
+            for name in sorted({str(name) for name, _, bound in entries if bound}):
+                users = [(owner, bound) for value, owner, bound in entries if str(value) == name]
+                if not all(bound for _, bound in users):
+                    problems.append(
+                        f"- {label} {name.replace(chr(0), ' / ')!r} is used by "
+                        f"{' and '.join(owner for owner, _ in users)}, but only "
+                        f"{' and '.join(owner for owner, bound in users if bound)} sets an id"
+                        + breaking_change("name-shared-with-bound-resource")
+                    )
         for label, values in checks.items():
             owners: dict[str, list[str]] = {}
             for value, owner in values:
@@ -1164,16 +1254,20 @@ class Project:
         for key, flight in blueprint.flights.items():
             if "manageSchedule" in flight and not isinstance(flight["manageSchedule"], bool):
                 raise ValidationError(f"flights.{key}.manageSchedule must be boolean")
-            for required_field in ["name", "sourcePath", "requirementsPath"]:
-                require_nonempty(flight.get(required_field), f"flights.{key}.{required_field}")
-            require_file(Path(str(flight["sourcePath"])))
-            require_file(Path(str(flight["requirementsPath"])))
-            if flight.get("chartPath"):
-                require_file(Path(str(flight["chartPath"])))
-            validate_python(Path(str(flight["sourcePath"])))
+            require_nonempty(flight.get("name"), f"flights.{key}.name")
+            if "github" not in flight:
+                require_file(Path(str(flight["sourcePath"])))
+                require_file(Path(str(flight["requirementsPath"])))
+                if flight.get("chartPath"):
+                    require_file(Path(str(flight["chartPath"])))
+                validate_python(Path(str(flight["sourcePath"])))
             schedule = str(flight.get("scheduleCron", ""))
             if schedule and (problem := cron_problem(schedule)):
-                entry = "schedule-cron-zero-step" if problem.endswith(ZERO_STEP_PROBLEM) else "schedule-cron-fields"
+                entry = (
+                    "schedule-cron-zero-step" if problem.endswith(ZERO_STEP_PROBLEM)
+                    else "schedule-cron-never-runs" if problem.endswith((DESCENDING_RANGE_PROBLEM, NEVER_RUNS_PROBLEM))
+                    else "schedule-cron-fields"
+                )
                 raise ValidationError(
                     f"flights.{key}.scheduleCron {schedule!r} is not a valid 5-field UTC cron expression: {problem}."
                     + breaking_change(entry)
@@ -1342,9 +1436,10 @@ class Project:
                         f"{guide.get('title')}"
                     )
 
-    def _validate_staging_share_separation(self) -> None:
-        staging = self.render_all("staging")
-        production = self.render_all("prod")
+    @staticmethod
+    def _validate_staging_share_separation(
+        staging: list[RenderedBlueprint], production: list[RenderedBlueprint],
+    ) -> None:
         staging_names = {
             str(share["name"]): f"{blueprint.name}.{key}"
             for blueprint in staging
@@ -1465,7 +1560,11 @@ class Project:
                             f"{producer_name}.{resource_key}; set deploy: true or configure its id"
                         )
 
+CRON_NUMBER = re.compile(r"[0-9]+")
 ZERO_STEP_PROBLEM = "must use a step of 1 or more"
+DESCENDING_RANGE_PROBLEM = "must use a range whose start is not after its end"
+NEVER_RUNS_PROBLEM = "never occurs in the configured months"
+DAYS_IN_MONTH = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 CRON_FIELDS = (("minute", 0, 59), ("hour", 0, 23), ("day of month", 1, 31), ("month", 1, 12), ("day of week", 0, 7))
 
 
@@ -1476,18 +1575,37 @@ def cron_problem(expression: str) -> str | None:
         return f"expected 5 fields (minute hour day-of-month month day-of-week), got {len(fields)}"
     for field_text, (label, low, high) in zip(fields, CRON_FIELDS):
         for part in field_text.split(","):
-            base, _, step = part.partition("/")
+            base, slash, step = part.partition("/")
             bounds = [] if base == "*" else base.split("-")
             if (
-                not part or len(bounds) > 2 or (step and not step.isdigit())
-                or not all(bound.isdigit() for bound in bounds)
+                not part or len(bounds) > 2 or (slash and not CRON_NUMBER.fullmatch(step))
+                or not all(CRON_NUMBER.fullmatch(bound) for bound in bounds)
             ):
                 return f"{label} field {field_text!r} may use only digits and * , / -"
             if any(not low <= int(bound) <= high for bound in bounds):
                 return f"{label} field {field_text!r} must stay within {low}-{high}"
             if step and int(step) == 0:
                 return f"{label} field {field_text!r} {ZERO_STEP_PROBLEM}"
+            if len(bounds) == 2 and int(bounds[0]) > int(bounds[1]):
+                return f"{label} field {field_text!r} {DESCENDING_RANGE_PROBLEM}"
+    if fields[4] == "*":
+        # With a day of week, cron fires when either day field matches, so those schedules do run.
+        first_day = min(cron_values(fields[2], 1, 31))
+        if first_day > max(DAYS_IN_MONTH[month - 1] for month in cron_values(fields[3], 1, 12)):
+            return f"day of month {first_day} {NEVER_RUNS_PROBLEM}"
     return None
+
+
+def cron_values(field_text: str, low: int, high: int) -> set[int]:
+    """The values that a checked cron field matches. ``N/S`` runs from N to the end of the field."""
+    values: set[int] = set()
+    for part in field_text.split(","):
+        base, _, step = part.partition("/")
+        start, _, end = base.partition("-")
+        first = low if base == "*" else int(start)
+        last = int(end) if end else high if step or base == "*" else first
+        values.update(range(first, last + 1, int(step or 1)))
+    return values
 
 
 def nested_dict(node: object, *path: str) -> object | None:
