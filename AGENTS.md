@@ -124,7 +124,7 @@ Every backward-incompatible change gets an entry in `docs/breaking-changes.md` i
 
 Update `CHANGELOG.md` in every pull request, including docs-only changes. Keep entries under `Unreleased` until the change is released or merged into a reusable template.
 
-After a release, the first pull request must bump the package version and every action pin. CI rejects versions that already have a tag or release. Release steps and the repository's GitHub settings are in `MAINTAINING.md`.
+After a release, the first pull request must bump the package version and every action pin. CI rejects versions that already have a tag or release. Release steps and the repository's GitHub settings are in `MAINTAINING.md`. Claude Code cloud sessions cannot push tags: run the **Cut Release** workflow instead of creating the tag another way. Never approve its `release-approval` deployment. A maintainer does that in GitHub.
 
 ## Source ownership
 

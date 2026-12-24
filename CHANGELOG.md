@@ -16,6 +16,7 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 - The starter Flight writes each load in 1 statement, so a failed run cannot remove rows without replacing them, and it loads an article listed twice only once. The starter and `ncs-field-recovery` Flights retry dropped connections and read timeouts, and stop on invalid JSON config instead of falling back to the production defaults. Existing projects keep their own copies.
 - In `pageviews-weekly-trends`, the previous week and the 4-week average follow the calendar, so a skipped week is never presented as the previous one, and a missing change is no longer shown in green.
 - `data-freshness-monitor` rejects limits that are not numbers, including `NaN`, which made a check always pass. The `ncs-field-recovery` Dive shows a dash instead of 0.0% when the produced share is unknown.
+- Maintainers can create a release tag from GitHub with the **Cut Release** workflow, which checks the commit and waits for approval. Use it from sessions that cannot push tags, such as Claude Code cloud sessions.
 - The package and action pins are updated to 0.14.1.
 
 ## v0.14.0 - 2026-12-24
