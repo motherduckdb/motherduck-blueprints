@@ -1,0 +1,77 @@
+name: Cut Release
+run-name: Cut release ${{ inputs.version }}
+
+# Creates the release tag from GitHub, for sessions that cannot push tags themselves.
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag to create, for example v1.2.3
+        required: true
+        type: string
+      commit:
+        description: Full SHA of the commit on main to release
+        required: true
+        type: string
+
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check Release Candidate
+    if: github.repository == 'motherduckdb/motherduck-blueprints' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Check release candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+        run: ./scripts/check-release-candidate.sh "$RELEASE_VERSION" "$RELEASE_COMMIT"
+
+  tag:
+    name: Create Tag and Start Release
+    needs: check
+    if: github.repository == 'motherduckdb/motherduck-blueprints' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The required reviewer approves here. The tag cannot be moved or deleted afterwards.
+    environment: release-approval
+    permissions:
+      actions: write
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_COMMIT: ${{ inputs.commit }}
+    steps:
+      - name: Create annotated tag
+        run: |
+          set -euo pipefail
+          tag_object="$(gh api "repos/${GH_REPO}/git/tags" \
+            -f tag="$RELEASE_VERSION" -f message="$RELEASE_VERSION" \
+            -f object="$RELEASE_COMMIT" -f type=commit --jq .sha)"
+          gh api "repos/${GH_REPO}/git/refs" \
+            -f ref="refs/tags/${RELEASE_VERSION}" -f sha="$tag_object" --jq .ref
+
+      - name: Start release workflow
+        # A tag created with GITHUB_TOKEN does not trigger workflows, so start the release explicitly.
+        run: gh workflow run release.yaml --ref "$RELEASE_VERSION"
