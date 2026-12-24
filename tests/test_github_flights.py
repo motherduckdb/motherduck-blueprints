@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from e2e_support import Cli, import_snapshot, records, write_yaml
-from md_blueprints.deploy import Deployer
+from md_blueprints.deploy import GITHUB_LINK_UNAVAILABLE, Deployer
 from md_blueprints.importer import convert
 from md_blueprints.project import Project
 
@@ -149,6 +149,75 @@ def test_export_preserves_origin_for_review_without_enabling_sync() -> None:
     flight = yaml.safe_load(files["blueprint.yml"])["resources"]["flights"]["imported"]
     assert flight["deploy"] is False and "github" not in flight and flight["manageSchedule"] is False
     assert any("without GitHub origin" in warning for warning in report["warnings"])
+
+
+@pytest.mark.parametrize("state", ["in_sync", "syncing", "sync_failed", "folder_not_found", "broken"])
+def test_live_github_link_stops_local_and_pinned_deploys_before_any_write(
+    starter: Path, md_cli: Cli, state: str,
+) -> None:
+    package(starter)
+    fake = md_cli.fake
+    link = [state, "acme/etl", "refs/heads/main", "flights/daily"]
+    pinned = {"name": "daily", "owner": "builder", "origin": ["acme/etl", "flights/daily", SHA], "github_link": link}
+    local = {"name": "wikipedia-pageviews", "owner": "builder", "github_link": link}
+    fake.seed(current_user="builder", github_repositories=["acme/etl"], flights={ID: pinned, OTHER: local})
+    for name, flight_id in (("nightly", ID), ("wikipedia-pageviews-ingest", OTHER)):
+        args = ("--root", str(starter), "--blueprints", name)
+        failed = md_cli.fails("deploy", *args).stderr
+        assert f"acme/etl@main:flights/daily (state: {state})" in failed
+        assert f"motherduck github flight unlink {flight_id}" in failed and "#flight-github-link" in failed
+        assert "nothing was changed" in " ".join(failed.split())
+        assert "linked to GitHub" in md_cli.fails("plan", *args).stderr
+    assert fake.mutations() == []
+    # The live Flight still matches its pin, so a link alone is not a verification failure.
+    md_cli.ok("verify", "--root", str(starter), *ROOT)
+
+
+def test_paused_github_link_is_noted_and_deploys(starter: Path, md_cli: Cli) -> None:
+    package(starter)
+    fake = md_cli.fake
+    fake.seed(current_user="builder", github_repositories=["acme/etl"], flights={ID: {
+        "name": "daily", "owner": "builder", "origin": ["acme/etl", "flights/daily", "b" * 40],
+        "github_link": ["paused", "acme/etl", "refs/tags/v1", ""],
+    }})
+    args = ("--root", str(starter), *ROOT)
+    notes = records(md_cli.ok("plan", *args, "--json"))[KEY]["notes"]
+    assert "paused GitHub link to acme/etl@v1: resuming it replaces" in notes
+    md_cli.ok("deploy", *args)
+    assert len(fake.mutations()) == 1
+
+
+@pytest.mark.parametrize("kind", ["table", "column"])
+def test_extension_without_github_link_still_deploys(starter: Path, md_cli: Cli, kind: str) -> None:
+    fake = md_cli.fake
+    fake.seed(flights={ID: {"name": "wikipedia-pageviews"}},
+              failures={"github_link": f'Binder Error: Referenced {kind} "github_link" not found!'})
+    args = ("--root", str(starter), "--blueprints", "wikipedia-pageviews-ingest")
+    md_cli.ok("plan", *args)
+    fake.seed(failures={"github_link": "IO Error: connection lost"})
+    assert "connection lost" in md_cli.fails("plan", *args).stderr
+
+
+def test_missing_link_column_matches_the_real_duckdb_error() -> None:
+    with duckdb.connect() as con:
+        con.execute("CREATE MACRO old_flight() AS TABLE SELECT 1 AS flight_id")
+        with pytest.raises(duckdb.Error) as error:
+            con.execute("SELECT github_link.state FROM old_flight()")
+    assert GITHUB_LINK_UNAVAILABLE.search(str(error.value))
+
+
+@pytest.mark.parametrize("state,expected", [("in_sync", "pushes there update it"), ("paused", "Resuming it replaces")])
+def test_export_reports_a_github_link(state: str, expected: str) -> None:
+    item = import_snapshot()[0]
+    item["metadata"]["github_link"] = None
+    assert "githubLink" not in convert(item, "prod")[2]
+    link = {"repo_full_name": "acme/repo", "ref": "refs/heads/main", "path": "", "include_config": False,
+            "include_schedule": True, "state": state, "last_synced_sha": SHA}
+    item["metadata"]["github_link"] = {**link, "error": None}
+    _, files, report = convert(item, "prod")
+    assert report["githubLink"] == json.loads(files["import.json"])["githubLink"] == link
+    assert any(expected in warning for warning in report["warnings"])
+    assert yaml.safe_load(files["blueprint.yml"])["resources"]["flights"]["imported"]["deploy"] is False
 
 
 def test_flight_usage_scopes_to_target_and_selection(starter: Path, md_cli: Cli) -> None:

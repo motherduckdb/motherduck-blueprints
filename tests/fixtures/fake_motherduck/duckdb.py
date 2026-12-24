@@ -280,6 +280,8 @@ class MockConnection:
             flight = self._flight(state, flight_id)
             repo, _, ref = _string(query, r"github := ").partition("@")
             sha, _, path = ref.partition(":")
+            if flight.get("github_link", ["paused"])[0] != "paused":
+                raise Error(f'Flight "{flight["name"]}" is linked to GitHub')
             flight.update(name=_string(query, r"name := "), origin=[repo, path, sha])
             if "include_schedule := true" in query:
                 flight["schedule"] = "0 6 * * *"
@@ -327,7 +329,11 @@ class MockConnection:
             return MockResult([])
         if "MD_GET_FLIGHT(" in query:
             flight_id = _string(query, r"flight_id := ")
-            return self._by_id(query, flight_id, self._flight(state, flight_id), {"flight_id": flight_id})
+            flight = self._flight(state, flight_id)
+            if "github_link." in query:
+                # Seed as [state, repo_full_name, ref, path]. NULL fields mean the Flight is not linked.
+                return MockResult([tuple(flight.get("github_link", [None] * 4))])
+            return self._by_id(query, flight_id, flight, {"flight_id": flight_id})
 
         if "MD_DROP_DATABASE_SHARE" in query:
             name = _string(query, r"MD_DROP_DATABASE_SHARE\(")

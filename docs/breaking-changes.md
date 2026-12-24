@@ -10,6 +10,17 @@ This page lists every backward-incompatible change in MotherDuck Blueprints, new
 
 Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, **Find**, **Fix**, and **Implemented in**.
 
+## v0.14.0
+
+### flight-github-link
+
+- **Changed in:** v0.14.0
+- **What changed:** `plan` and `deploy` stop before any write when an enabled Flight has an active MotherDuck GitHub link, in any state except `paused`. MotherDuck added links in release `v2.0.1-2026-12-565` and refuses other changes to what a link syncs. A deployment whose content already matched the live Flight could previously succeed. An export of a linked Flight also includes `githubLink` and a warning.
+- **Symptom:** The plan fails with `linked to GitHub folder`. Consumers that reject extra export fields may fail.
+- **Find:** Run `motherduck flight list --all --output json` with the deployment identity and look for a `github_link` whose state is not `paused`.
+- **Fix:** Choose [one deployment owner](blueprint-yml-reference.md#flights-linked-to-github). Set `deploy: false` to keep syncing from GitHub, or run `motherduck github flight unlink FLIGHT_UUID` to deploy from Blueprints. Unlinking keeps the live version. Allow the optional `githubLink` field in report parsers.
+- **Implemented in:** `md_blueprints.deploy.Deployer._check_github_link` and `md_blueprints.importer.convert`.
+
 ## v0.13.0
 
 ### missing-share-filter-row
