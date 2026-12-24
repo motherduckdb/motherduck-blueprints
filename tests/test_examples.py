@@ -155,6 +155,28 @@ def test_weekly_trends_transformation_uses_complete_weeks_and_is_repeatable() ->
     assert view_sql is not None and "tgt" not in view_sql[0]
 
 
+def test_weekly_trends_never_compare_with_a_week_that_is_not_the_previous_one() -> None:
+    flight = load_flight("pageviews-weekly-trends")
+    con = local_connection()
+    # Six weeks from Monday 2026-09-07. The second week misses a day, so it is incomplete.
+    con.execute(
+        """
+        CREATE TABLE src.main.pageviews_daily AS
+        SELECT 'en.wikipedia.org' AS project, 'DuckDB' AS article, (DATE '2026-09-07' + day::INTEGER) AS viewed_on,
+               (10 * (1 + day // 7))::BIGINT AS views
+        FROM range(42) AS days(day) WHERE day != 8
+        """
+    )
+    flight.rebuild(con, '"src"."main"', '"main"')
+    assert con.execute(
+        "SELECT views, previous_week_views, week_over_week_pct, four_week_average "
+        "FROM main.article_trends ORDER BY week_start"
+    ).fetchall() == [
+        (70, None, None, 70), (210, None, None, 140), (280, 210, 33.3, 187), (350, 280, 25.0, 280),
+        (420, 350, 20.0, 315),
+    ]
+
+
 def test_freshness_monitor_reports_stale_empty_and_missing_tables() -> None:
     flight = load_flight("data-freshness-monitor")
     con = local_connection()
@@ -197,6 +219,8 @@ def test_freshness_monitor_reports_stale_empty_and_missing_tables() -> None:
         ('[{"table": "a.b.c; DROP TABLE x"}]', "unsafe identifier"),
         ('[{"table": "a.b.c", "timestamp_column": "t\\"; --"}]', "unsafe identifier"),
         ('[{"table": "a.b.c", "max_age_hours": 1}]', "without timestamp_column"),
+        ('[{"table": "a.b.c", "timestamp_column": "t", "max_age_hours": NaN}]', "finite max_age_hours"),
+        ('[{"table": "a.b.c", "min_rows": "many"}]', "needs numbers"),
     ],
 )
 def test_freshness_monitor_rejects_config_it_cannot_trust(checks: str, message: str) -> None:

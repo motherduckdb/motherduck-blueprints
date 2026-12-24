@@ -7,6 +7,15 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 ## Unreleased
 
 - The local Dive preview uses `@motherduck/wasm-client` 2.0.1-r.1, which embeds DuckDB 2.0.1 as MotherDuck does, instead of 1.5.6-r.1. The preview no longer sets the client's `skipWelcomePack` option, which the new version ignores. Existing projects can [refresh the local preview](docs/tooling-and-schema-versioning.md#refresh-the-local-preview) to pick it up. Deployed Dives are not affected.
+- Deployment continues when MotherDuck reports that a Flight being created already exists, which happens when a slow create request is retried after it succeeded. Blueprints finds the Flight that the deployment identity owns, updates it and carries on. Before, the deployment failed and passed on a second run.
+- **Breaking:** [A Flight without an `id` matches only Flights that the deployment identity owns](docs/breaking-changes.md#flight-owned-by-someone-else). An admin identity could match a colleague's Flight with the same name. If only someone else's Flight has the name, `plan` and `deploy` stop before any write.
+- **Breaking:** Validation rejects [schedules that MotherDuck refuses or that never run](docs/breaking-changes.md#schedule-cron-never-runs), such as `30-10 * * * *` and `0 0 31 2 *`, instead of failing during the deployment. An empty step such as `*/` is rejected too, and an unusual digit such as `²` no longer crashes the command.
+- **Breaking:** Validation rejects [a name shared by a resource with an `id` and one without](docs/breaking-changes.md#name-shared-with-bound-resource), because both would update the same live resource.
+- An `id` or Guide reference `uuid` written in uppercase or without hyphens now matches the live resource. Before, `plan` reported that it did not exist.
+- YAML dates inside nested variables and Flight config render as text instead of stopping with a Python error.
+- The starter Flight writes each load in 1 statement, so a failed run cannot remove rows without replacing them, and it loads an article listed twice only once. The starter and `ncs-field-recovery` Flights retry dropped connections and read timeouts, and stop on invalid JSON config instead of falling back to the production defaults. Existing projects keep their own copies.
+- In `pageviews-weekly-trends`, the previous week and the 4-week average follow the calendar, so a skipped week is never presented as the previous one, and a missing change is no longer shown in green.
+- `data-freshness-monitor` rejects limits that are not numbers, including `NaN`, which made a check always pass. The `ncs-field-recovery` Dive shows a dash instead of 0.0% when the produced share is unknown.
 - The package and action pins are updated to 0.14.1.
 
 ## v0.14.0 - 2026-12-24
