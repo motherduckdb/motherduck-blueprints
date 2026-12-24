@@ -14,7 +14,8 @@ def as_text(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, (bool, dict, list)):
-        return json.dumps(value)
+        # YAML dates have no JSON type; write them as they render outside a nested value.
+        return json.dumps(value, default=str)
     return str(value)
 
 
