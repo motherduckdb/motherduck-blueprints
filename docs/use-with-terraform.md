@@ -129,6 +129,8 @@ Share URLs are committed to Git in this form. The provider marks `motherduck_sha
 
 **Terraform-owned roles, secrets, and tokens.** Reference them by name. Share `grants.roles` can name a role that only Terraform declares. A Flight's `secrets` can list `motherduck_secret` names, and `accessTokenName` can name a `motherduck_access_token`. Put Terraform database names in a Flight's `config`.
 
+For a [GitHub-sourced Flight](blueprint-yml-reference.md#github-flight-sources), keep a single writer. Check Terraform and any [MotherDuck GitHub link](blueprint-yml-reference.md#flights-linked-to-github) before binding the UUID. Review the secret and token names in `flight.metadata.json` before opting into `includeConfig`.
+
 ## Grants on Dives and Flights
 
 Provider v0.4.1 adds `motherduck_dive_grant` and `motherduck_flight_grant`. They manage the same `read` and `run` grants as `grants` on a Blueprints Dive or Flight. Use one tool for the grants of each Dive or Flight.
@@ -136,10 +138,10 @@ Provider v0.4.1 adds `motherduck_dive_grant` and `motherduck_flight_grant`. They
 - **Flight `run` grants: Blueprints.** Only a Flight's owner can grant `run` on it. Organization admins can revoke grants but not add them. A Flight that Blueprints deploys is owned by the deployment service account, so Terraform could add grants only with that account's token. Declare them in the Flight's `grants`.
 - **Dive `read` grants: either tool.** The Dive's owner or an organization admin can grant `read`. Keep the grants in Blueprints when the package's reviewers decide who opens the Dive. Use `motherduck_dive_grant` when a platform team manages access centrally. Leave `grants` out of that Dive in `blueprint.yml`. In Terraform, get the Dive ID from the `motherduck_dives` data source, or bind the package to a fixed ID with `id`, as described in [adopt existing resources](adopt-existing-resources.md).
 - **Preview Dives: Blueprints only.** Each branch preview is a separate Dive with its own ID, and preview cleanup deletes it.
-- **The organization grant.** MotherDuck makes a new Dive readable only by its owner, but an organization exempt from that default gets an organization `read` grant on each new Dive. To restrict such a Dive, Blueprints uses `mode: authoritative` without `organization: true`. Terraform imports the grant as `<dive_id>/organization` and then removes the resource. Use whichever tool owns the Dive's grants.
+- **The organization grant.** New Dives start private in every organization. To restrict an existing Dive with an organization grant, Blueprints uses `mode: authoritative` without `organization: true`. Terraform imports the grant as `<dive_id>/organization` and then removes the resource. Use whichever tool owns the Dive’s grants.
 - **Embedding.** The service account that creates embed sessions, for example with `motherduck_dive_embed_session`, needs `read` on the Dive. Grant it explicitly with `grants.users` or a `motherduck_dive_grant`. MotherDuck refuses an embed session for a Dive the service account cannot read. The embedded Dive still needs access to the databases and shares it queries.
 
-Both tools read the current grants back, through `md_list_dive_grantees` and `md_list_flight_grantees` or the `motherduck_dive_grantees` and `motherduck_flight_grantees` data sources. Use them to check that only the owning tool grants access.
+Both tools read the current grants back, through `md_list_dive_grantees` and `md_list_flight_grantees` or the `motherduck_dive_grantees` and `motherduck_flight_grantees` data sources. Use them to check that only the owning tool grants access. When Blueprints declares grants, `make verify` fails if a declared grant is missing or unreadable, or if authoritative mode would revoke an extra grant. Leave the resource's `grants` out of Blueprints when Terraform owns them.
 
 ## Avoid fights between the tools
 

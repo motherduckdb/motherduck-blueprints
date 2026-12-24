@@ -22,6 +22,8 @@ def test_native_cli_contract_and_local_scaffolds(tmp_path: Path) -> None:
     assert run('--version').strip() == SUPPORTED_VERSION
     guide_help = run('guide', '--help')
     assert 'md_list_guide_grantees' in guide_help and 'GRANT READ ON GUIDE' in guide_help
+    # Plan errors for a linked Flight name this command.
+    assert 'keeps its current version' in ' '.join(run('github', 'flight', 'unlink', '--help').split())
     query_help = run('query', '--help')
     assert '--file' in query_help and '--output' in query_help
     for kind,option,source in (

@@ -8,6 +8,7 @@ in MotherDuck. The results table keeps the history for a Dive or an agent to rea
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sys
@@ -106,10 +107,16 @@ def parse_checks(raw: str) -> list[Check]:
         min_rows = item.get("min_rows")
         if max_age is not None and column is None:
             raise SystemExit(f"check {item['table']!r} sets max_age_hours without timestamp_column")
+        try:
+            max_age_hours = float(max_age) if max_age is not None else None
+            minimum = int(min_rows) if min_rows is not None else None
+        except (TypeError, ValueError, OverflowError):
+            raise SystemExit(f"check {item['table']!r} needs numbers for max_age_hours and min_rows") from None
+        # JSON accepts NaN, and no age is ever greater than NaN, so the check would always pass.
+        if max_age_hours is not None and not math.isfinite(max_age_hours):
+            raise SystemExit(f"check {item['table']!r} needs a finite max_age_hours")
         checks.append(Check(
-            parts[0], parts[1], parts[2], str(column) if column is not None else None,
-            float(max_age) if max_age is not None else None,
-            int(min_rows) if min_rows is not None else None,
+            parts[0], parts[1], parts[2], str(column) if column is not None else None, max_age_hours, minimum,
         ))
     return checks
 

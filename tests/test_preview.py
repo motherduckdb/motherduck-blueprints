@@ -49,3 +49,14 @@ def test_template_help_groups_targets_and_plan_passes_its_selection(tmp_path: Pa
     )
     assert '.venv/bin/md-blueprints verify --target "staging"' in make("-n", "verify", "TARGET=staging")
     assert make("-n", "plan").rstrip().endswith("md-blueprints plan")
+
+
+@pytest.mark.parametrize("template", ["Makefile", "src/md_blueprints/template_repo/Makefile"])
+def test_list_still_works_as_a_positional_package_name(tmp_path: Path, template: str) -> None:
+    root = Path(__file__).resolve().parents[1]
+    shutil.copyfile(root / template, tmp_path / "Makefile")
+    for args, expected in ((["list"], "list"), (["new-guide", "list"], "new guide list")):
+        result = subprocess.check_output(
+            ["make", "-o", "echo", "CLI=echo", *args], cwd=tmp_path, text=True,
+        )
+        assert result.strip().splitlines()[-1] == expected

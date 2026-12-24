@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: motherduckdb/motherduck-blueprints@v0.12.0
+      - uses: motherduckdb/motherduck-blueprints@v0.14.1
 ```
 
 The action installs its own Python dependencies. Validation is the default command and needs no token. Import, planning, verification, deployment, and cleanup read the job's environment token. Import also installs the tested MotherDuck CLI. See [CI and compatibility](motherduck-cli.md#ci-and-compatibility) for how commands reach MotherDuck.
@@ -65,7 +65,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
-      - uses: motherduckdb/motherduck-blueprints@v0.12.0
+      - uses: motherduckdb/motherduck-blueprints@v0.14.1
         env:
           MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
         with:
@@ -73,7 +73,7 @@ jobs:
           target: prod
 ```
 
-Run it from **Actions → Deploy Blueprints → Run workflow**. It deploys all enabled packages and checks the deployment plan before applying changes. To deploy a subset, add `blueprints: revenue`.
+Run it from **Actions → Deploy Blueprints → Run workflow**. It deploys all enabled packages and checks the deployment plan before applying changes. To deploy a subset, add `blueprints: revenue` under `with`. For a manifest in a subdirectory, add `root: analytics` with that directory name. The job’s `environment` selects the GitHub secrets and approval rules. The action’s `target` selects the configuration in `motherduck.yml`.
 
 This minimal workflow runs only when you request it. For automatic PR previews, comments, and cleanup, use the template's existing workflows.
 
@@ -81,14 +81,14 @@ This minimal workflow runs only when you request it. For automatic PR previews, 
 
 | Input | Default | Purpose |
 | --- | --- | --- |
-| `command` | `validate` | CLI command: `validate`, `plan`, `deploy`, `verify`, `cleanup`, `import`, `guides`, `doctor`, or `upgrade`. |
+| `command` | `validate` | CLI command: `list`, `validate`, `plan`, `deploy`, `verify`, `flight-usage`, `cleanup`, `import`, `guides`, `doctor`, or `upgrade`. |
 | `target` | Command default | `prod` for deploy/plan; `preview` for cleanup; validation checks every target. |
 | `branch` | Empty | Required for preview deployment and cleanup. Pass the branch name directly; no extra quotes are needed. |
 | `blueprints` | All packages | Comma-separated package names, such as `orders,revenue`. Dependencies expand according to the target. |
 | `root` | Checkout directory | Project directory, such as `analytics`. Guides also supports plain SQL and dbt repositories. |
 | `dbt` | Empty | dbt project directory or `dbt_project.yml`, relative to the checkout. Only for `command: guides`. |
 | `args` | Empty | Advanced CLI flags, such as `--json`, `--offline`, or `--dry-run`. |
-| `verify-after-deploy` | `true` | Read back live identities, declared shares/inputs, and Dive status after deploy. Set `"false"` only to opt out of the postcheck. |
+| `verify-after-deploy` | `true` | Read back identities, shares, inputs, Dive status and managed access after deploy. Set `"false"` only to opt out of the postcheck. |
 | `python-version` | `3.11` | Python used to create the action's isolated environment. |
 
 Named inputs override matching flags in `args`. Existing workflows using only `args` continue to work. The action passes named inputs as literal argument values, including spaces and quotes.
@@ -100,6 +100,8 @@ Output streams to the job log while the command runs, except for `guides`. The `
 The action installs Blueprints into its own virtual environment under the runner's temporary directory and puts only `md-blueprints` on `PATH`. It does not change the job's Python. If a later step needs to import `md_blueprints` or PyYAML, run it with the `python` output, for example `"${{ steps.blueprints.outputs.python }}" script.py`.
 
 Pin the action and your local CLI to the same release. See [upgrades](tooling-and-schema-versioning.md).
+
+Use Python 3.11 or newer for [GitHub Flight sources](blueprint-yml-reference.md#github-flight-sources) or `command: flight-usage`. The latter is a separate read-only step. Set `blueprints` to the producer packages and `args: --days 7 --json` for a [run report](repository-reference.md#flight-usage). It needs query history permission and writes the report to the job log. Normal deployments never request usage data.
 
 ## Prepare Guides in CI
 
@@ -114,7 +116,7 @@ permissions:
   contents: read
 jobs:
   context:
-    uses: motherduckdb/motherduck-blueprints/.github/workflows/reusable_prepare_guide_context.yaml@v0.12.0
+    uses: motherduckdb/motherduck-blueprints/.github/workflows/reusable_prepare_guide_context.yaml@v0.14.1
     with:
       root: .
       # dbt: analytics/dbt # Optional path inside the checkout.
@@ -128,7 +130,7 @@ To integrate an existing agent in the same job, use the composite action:
 - uses: actions/checkout@v7
   with:
     persist-credentials: false
-- uses: motherduckdb/motherduck-blueprints@v0.12.0
+- uses: motherduckdb/motherduck-blueprints@v0.14.1
   id: context
   with:
     command: guides
@@ -136,7 +138,7 @@ To integrate an existing agent in the same job, use the composite action:
 # Your existing agent step goes here. Give it the same checkout and pass
 # steps.context.outputs.stdout-file through an environment variable.
 # Instruct it to read that file and follow the Guide authoring workflow.
-- uses: motherduckdb/motherduck-blueprints@v0.12.0
+- uses: motherduckdb/motherduck-blueprints@v0.14.1
   with:
     command: validate
 ```
@@ -172,7 +174,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: motherduckdb/motherduck-blueprints@v0.12.0
+      - uses: motherduckdb/motherduck-blueprints@v0.14.1
         id: context
         with:
           command: guides
@@ -214,7 +216,7 @@ jobs:
           git apply --include='guides/**' "$RUNNER_TEMP/agent.patch"
           git add -N -- guides
           git diff --binary -- guides > "$RUNNER_TEMP/guide-updates.patch"
-      - uses: motherduckdb/motherduck-blueprints@v0.12.0
+      - uses: motherduckdb/motherduck-blueprints@v0.14.1
         with:
           command: validate
       - uses: actions/upload-artifact@v7
@@ -230,12 +232,12 @@ The example intentionally scopes edits to `guides/` and suits small draft update
 
 Every `deploy` performs manifest validation, authorization preflights, and a fresh live plan before the first write. Missing bound IDs, owner mismatches, and duplicate update identities fail before any resource is changed. This check cannot be disabled.
 
-By default, deployment then reads back resource identities and checks declared shares/inputs and intended Dive status. Newly created IDs are captured and compared too. Verification results appear in the Actions summary; a failed postcheck fails the job and reports that deployment already ran. No automatic rollback is attempted.
+By default, deployment then reads back resource identities and checks declared shares/inputs and intended Dive status. Newly created IDs are captured and compared too. It verifies declared grants on Flights, Dives, Guides and shares, the organization access of Guides, and managed share filters. An additive grant list allows extra readers or runners. An authoritative list requires an exact match. An unreadable managed setting fails [verification](breaking-changes.md#verify-managed-access). Verification results appear in the Actions summary; a failed postcheck fails the job and reports that deployment already ran. No automatic rollback is attempted.
 
 For a separate read-only check of existing resources, including disabled imported bindings, use:
 
 ```yaml
-- uses: motherduckdb/motherduck-blueprints@v0.12.0
+- uses: motherduckdb/motherduck-blueprints@v0.14.1
   env:
     MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
   with:
