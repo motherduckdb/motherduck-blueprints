@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,7 @@ import duckdb
 import pytest
 import yaml
 
-from e2e_support import Cli, import_snapshot, records, write_yaml
+from e2e_support import REPO_ROOT, Cli, edit_yaml, import_snapshot, records, write_yaml
 from md_blueprints.deploy import GITHUB_LINK_UNAVAILABLE, Deployer
 from md_blueprints.importer import convert
 from md_blueprints.project import Project
@@ -167,6 +168,7 @@ def test_live_github_link_stops_local_and_pinned_deploys_before_any_write(
         assert f"acme/etl@main:flights/daily (state: {state})" in failed
         assert f"motherduck github flight unlink {flight_id}" in failed and "#flight-github-link" in failed
         assert "nothing was changed" in " ".join(failed.split())
+        assert "set targets.prod.deploy: false on this Flight" in " ".join(failed.split())
         assert "linked to GitHub" in md_cli.fails("plan", *args).stderr
     assert fake.mutations() == []
     # The live Flight still matches its pin, so a link alone is not a verification failure.
@@ -185,6 +187,72 @@ def test_paused_github_link_is_noted_and_deploys(starter: Path, md_cli: Cli) -> 
     assert "paused GitHub link to acme/etl@v1: resuming it replaces" in notes
     md_cli.ok("deploy", *args)
     assert len(fake.mutations()) == 1
+
+
+def test_mixed_setup_guide_leaves_the_linked_flight_to_github(starter: Path, md_cli: Cli) -> None:
+    """Follow docs/sync-flights-from-github.md: deploy, hand over, link, preview, verify and go back."""
+    guide = (REPO_ROOT / "docs/sync-flights-from-github.md").read_text(encoding="utf-8")
+    yaml_block, = re.findall(r"^```yaml\n(.*?)^```", guide, flags=re.DOTALL | re.MULTILINE)
+    json_block, = re.findall(r"^```json\n(.*?)^```", guide, flags=re.DOTALL | re.MULTILINE)
+    fake = md_cli.fake
+    fake.seed(current_user="builder")
+    prod = ("--root", str(starter), "--target", "prod")
+    md_cli.ok("deploy", *prod)
+    flight_id = fake.ids("flights")["wikipedia-pageviews"]
+
+    ingest = starter / "flights/wikipedia-pageviews-ingest"
+    (ingest / "src/flight.py").rename(ingest / "src/main.py")
+    (ingest / "src/flight.metadata.json").write_text(json_block, encoding="utf-8")
+    override = yaml.safe_load(yaml_block)["resources"]["flights"]["pageviews_loader"]
+    override["targets"]["prod"]["id"] = flight_id
+
+    def hand_over(manifest: dict[str, Any]) -> None:
+        flight = manifest["resources"]["flights"]["pageviews_loader"]
+        flight["targets"].update(override["targets"])
+        flight.update(source=override["source"], grants={"organization": True})
+
+    edit_yaml(ingest / "blueprint.yml", hand_over)
+    flight = next(bp for bp in Project(starter).render_all("prod") if bp.flights).flights["pageviews_loader"]
+    metadata = json.loads(json_block)
+    assert (metadata["name"], metadata["schedule_cron"], metadata["config"], metadata["secret_names"]) == (
+        flight["name"], flight["scheduleCron"], flight["config"], flight["secrets"],
+    )
+
+    # The live Flight is linked. Production deploys everything else and never touches it.
+    flights = fake.state()["flights"]
+    flights[flight_id]["github_link"] = ["in_sync", "acme/analytics", "refs/heads/main", "src"]
+    fake.seed(flights=flights, flight_grantees={flight_id: [["fake org", "organization"]]})
+    fake.clear_log()
+    live = fake.state()["flights"][flight_id]
+    md_cli.ok("deploy", *prod)
+    assert fake.state()["flights"][flight_id] == live
+    assert fake.mutations() and not [query for query in fake.mutations() if "FLIGHT" in query]
+    key = ("wikipedia-pageviews-ingest", "flight", "pageviews_loader")
+    assert records(md_cli.ok("plan", *prod, "--json"))[key]["action"] == "validated_only"
+    assert records(md_cli.ok("verify", *prod, "--json"))[key]["action"] == "verified"
+    fake.seed(flight_grantees={})
+    assert "pageviews_loader" in md_cli.fails("verify", *prod).stderr
+
+    # A pull request still deploys and removes its own Flight.
+    branch = ("--root", str(starter), "--branch", "feature/a")
+    md_cli.ok("deploy", *branch, "--target", "preview")
+    assert set(fake.ids("flights")) == {"wikipedia-pageviews", "wikipedia-pageviews:feature/a (Preview)"}
+    md_cli.ok("cleanup", *branch)
+    assert fake.ids("flights") == {"wikipedia-pageviews": flight_id}
+
+    # The first production deployment without a share says to run the Flight.
+    assert "is configured with runOnDeploy" in md_cli.fails("plan", *prod, env={"MOCK_SHARE_MISSING": "true"}).stderr
+
+    # Going back needs the unlink first, then updates the same Flight.
+    edit_yaml(ingest / "blueprint.yml", lambda manifest: (
+        manifest["resources"]["flights"]["pageviews_loader"]["targets"]["prod"].pop("deploy")
+    ))
+    assert "linked to GitHub folder" in md_cli.fails("deploy", *prod).stderr
+    flights = fake.state()["flights"]
+    del flights[flight_id]["github_link"]
+    fake.seed(flights=flights)
+    md_cli.ok("deploy", *prod)
+    assert fake.ids("flights") == {"wikipedia-pageviews": flight_id}
 
 
 @pytest.mark.parametrize("kind", ["table", "column"])

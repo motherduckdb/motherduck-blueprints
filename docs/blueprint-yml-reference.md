@@ -273,11 +273,11 @@ Since release `v2.0.1-2026-12-565`, MotherDuck can also link a Flight to a branc
 | You want | Use |
 | --- | --- |
 | Reviewed commits, previews, grants and shares deployed together | A local source or a pinned `github` source in Blueprints, with no link. |
-| Every push to a branch to go live | A MotherDuck link, with no enabled Blueprints package for the Flight. |
+| Every push to a branch to update the Flight, with Dives and everything else in Blueprints | A MotherDuck link, with `deploy: false` for the production Flight. [Set up both together](sync-flights-from-github.md). |
 
 Anyone who can push to a linked branch changes code that runs with the Flight owner's access. If that owner is your deployment service account, protect the branch accordingly.
 
-- **Active link.** `plan` and `deploy` stop before any write, whatever the link's state, because MotherDuck refuses changes to what the link syncs. Set `deploy: false` to keep GitHub as the source. To deploy from Blueprints, run `motherduck github flight unlink FLIGHT_UUID`, which keeps the live version.
+- **Active link.** `plan` and `deploy` stop before any write, whatever the link's state, because MotherDuck refuses changes to what the link syncs. To keep GitHub as the source, set `deploy: false` under the linked target, such as `targets.prod`. On the Flight itself, it also turns off previews. To deploy from Blueprints, run `motherduck github flight unlink FLIGHT_UUID`, which keeps the live version.
 - **Paused link.** Deployment works and `plan` adds a note. Resuming the link replaces the deployed source with the folder's latest commit.
 - **Verification.** `verify` does not fail on a link alone. It still fails if a pinned source no longer matches the live commit.
 - **Older extensions.** The action's Python 3.10 fallback cannot read links. MotherDuck still refuses the update there, but earlier resources in the same deployment may already have changed.

@@ -10,6 +10,7 @@
 | --- | --- |
 | See which packages are in this repository | [List packages and dependencies](repository-reference.md#list-packages) |
 | Deploy a native Flight folder from GitHub | [Pin a Flight to a commit](blueprint-yml-reference.md#github-flight-sources) |
+| Sync Flights from a branch and deploy Dives and the rest with Blueprints | [Sync Flights from GitHub](sync-flights-from-github.md) |
 | Inspect Flight hours by run | [Report Flight usage](repository-reference.md#flight-usage) |
 | Let a teammate see a private preview | [Grant access to the Dive and share](setup-your-repository.md#let-a-reviewer-open-the-preview) |
 | Fix a failed or stuck workflow run | [If something does not work](setup-your-repository.md#if-something-does-not-work) |
@@ -37,6 +38,7 @@
 | `Verification found` or `Verification could not check` | [Check live grants and filters](breaking-changes.md#verify-managed-access) |
 | `Plan contains errors` for a share or input that is missing | [Inputs, outputs, and deployment graph](repository-reference.md#inputs-outputs-and-deployment-graph) |
 | `configured ... id is missing or inaccessible`, or an owner mismatch | [Check identity and settings](adopt-existing-resources.md#4-check-identity-and-settings-before-enabling-deployment) |
+| `linked to GitHub folder` in a plan | [Sync Flights from GitHub](sync-flights-from-github.md#if-something-does-not-work) |
 | `RBAC preflight failed` | [Roles](blueprint-yml-reference.md#roles) |
 | `refusing to delete preview ...` during cleanup | [Targets and safety](repository-reference.md#targets-and-safety) |
 | A production deploy failed, was rejected, or stays queued | [CI/CD](repository-reference.md#cicd) |
