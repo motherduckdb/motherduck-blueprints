@@ -318,7 +318,7 @@ def convert(snapshot: dict[str, Any], target: str) -> tuple[str, dict[str, str],
     if kind == "flight" and isinstance(origin := content.get("origin"), dict):
         github = origin.get("github")
         if isinstance(github, dict):
-            # Origin describes this version, not a persistent GitHub link or write authorization.
+            # Origin describes this version. A persistent link is reported separately below.
             report["sourceOrigin"] = {"github": {
                 key: github[key] for key in ("repo_full_name", "path", "ref", "commit_sha", "tree_sha")
                 if isinstance(github.get(key), str)
@@ -327,6 +327,20 @@ def convert(snapshot: dict[str, Any], target: str) -> tuple[str, dict[str, str],
                 "This version came from GitHub. Deploying the exported local files creates a version "
                 "without GitHub origin. Review source ownership and any active sync before enabling deployment."
             )
+    # Clients older than MotherDuck release v2.0.1-2026-12-565 do not return the column.
+    if kind == "flight" and isinstance(link := meta.get("github_link"), dict):
+        report["githubLink"] = {
+            key: link[key] for key in (
+                "repo_full_name", "ref", "path", "include_config", "include_schedule", "state", "last_synced_sha",
+            ) if link.get(key) is not None
+        }
+        warnings.append(
+            "This Flight has a paused GitHub link. Resuming it replaces what Blueprints deploys. Unlink the Flight "
+            "before enabling deployment."
+            if link.get("state") == "paused" else
+            "This Flight is linked to GitHub, so pushes there update it. Plan and deploy stop while the link is "
+            "active. Keep this package disabled, or unlink the Flight before enabling deployment."
+        )
     files["import.json"] = json.dumps(report, indent=2) + "\n"
     files["README.md"] = (
         f"# Imported {kind}\n\nBound to {resource_id} in target {target}; original owner: {owner}.\n\n"

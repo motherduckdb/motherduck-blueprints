@@ -189,6 +189,8 @@ REJECTED_TOKEN = re.compile(
     r"|invalid personal access token",
     re.IGNORECASE,
 )
+# DuckDB's wording on a MotherDuck extension older than release v2.0.1-2026-12-565, which has no github_link.
+GITHUB_LINK_UNAVAILABLE = re.compile(r'Referenced (?:table|column) "github_link" not found', re.IGNORECASE)
 FLIGHT_RUN_START_GRACE_SECONDS = 120
 OBJECT_GRANT_PRIVILEGES = {"flight": "run", "dive": "read", "guide": "read"}
 NEW_DIVE_WITHOUT_GRANTS_NOTE = (
@@ -599,8 +601,9 @@ class Deployer:
         # Access token name -> (never/expired/soon/later, expire_at), read once per command.
         # None until read; False when the list could not be read.
         self._access_tokens: dict[str, tuple[str, str]] | bool | None = None
-        # verify is read-only; an expiring token is a deploy concern, not a verification failure.
-        self._check_access_tokens = True
+        # verify is read-only; an expiring token or a GitHub link that blocks edits is a deploy concern, not a
+        # verification failure.
+        self._check_deploy_blockers = True
         self._warned_tokens: set[str] = set()
         self._guide_sharing_owner: str | None = None
         self.rendered_by_name: dict[str, RenderedBlueprint] = {}
@@ -629,7 +632,7 @@ class Deployer:
                     resource["deploy"] = True
         self._prepare_live_command(target, "verify")
         self._preflight_rbac(rendered)
-        self._check_access_tokens = False
+        self._check_deploy_blockers = False
         records = self._verify_rendered(rendered)
         self._verification_summary(records, names)
         return records
@@ -1148,7 +1151,7 @@ class Deployer:
                         duplicate_note="duplicate Flight name; expected 0 or 1",
                     )
                 if (
-                    self._check_access_tokens and record.action in {"create", "update"}
+                    self._check_deploy_blockers and record.action in {"create", "update"}
                     and (token_name := str(flight.get("accessTokenName", "")))
                 ):
                     if problem := self._access_token_problem(token_name, f"{blueprint.name}.{key}"):
@@ -1157,6 +1160,8 @@ class Deployer:
                 github = flight.get("github")
                 if isinstance(github, dict) and record.action in {"create", "update"}:
                     self._plan_github_flight(record, github, bound=bool(flight.get("id")))
+                if self._check_deploy_blockers and record.action == "update":
+                    self._check_github_link(record)
                 self._plan_object_grants(
                     record, flight.get("grants"), "flight", live_role_names | managed_role_names, org_users,
                 )
@@ -1994,6 +1999,39 @@ class Deployer:
         ):
             record.source_issue = f"live Flight name or origin differs from {github_flight_source(github)}"
             record.notes += "; " + record.source_issue
+
+    def _check_github_link(self, record: PlanRecord) -> None:
+        """Stop before any write when a push to GitHub also updates the Flight.
+
+        MotherDuck refuses to change what a link syncs unless the link is paused, and refuses a named folder
+        outright, so the deploy would otherwise fail after earlier resources changed.
+        """
+        try:
+            rows = self._query_rows(
+                "SELECT github_link.state, github_link.repo_full_name, github_link.ref, github_link.path "
+                f"FROM MD_GET_FLIGHT(flight_id := {sql_string(record.id)}::UUID)"
+            )
+        except CommandError as exc:
+            if GITHUB_LINK_UNAVAILABLE.search(str(exc)):
+                return  # MotherDuck still refuses the edit itself, and names the link.
+            raise
+        if len(rows) != 1:
+            raise CommandError(f"Cannot read the GitHub link of Flight {record.id}")
+        state, repo, ref, path = rows[0]
+        if state is None:
+            return
+        folder = f"{repo}@{re.sub('^refs/(?:heads|tags)/', '', str(ref))}" + (f":{path}" if path else "")
+        if state == "paused":
+            note = f"paused GitHub link to {folder}: resuming it replaces what this deploy writes"
+        else:
+            record.action = "error"
+            note = (
+                f"linked to GitHub folder {folder} (state: {state}), so pushes there update this Flight and MotherDuck "
+                "refuses other changes to what the link syncs. Next: set deploy: false to keep GitHub as the source, or "
+                f"run `motherduck github flight unlink {record.id}` to deploy it from Blueprints"
+                + breaking_change("flight-github-link")
+            )
+        record.notes = "; ".join(filter(None, (record.notes, note)))
 
     def _sync_github_flight(self, name: str, github: dict[str, object], plan: PlanRecord) -> str:
         # The service reads the immutable commit, writes the version and may post a check.

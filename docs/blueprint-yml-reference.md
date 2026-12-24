@@ -266,6 +266,22 @@ Use Blueprints 0.13.0 or later with `make install-deploy` or the current MotherD
 
 **Review the remote folder yourself.** MotherDuck reads and validates the folder only during deployment and may post a GitHub check. A missing file, unavailable commit or invalid setting can stop deployment after earlier resources have changed. Blueprints checks the returned identity and source before grants or a requested run. It never retries a failed sync automatically. Run `verify` to check the live name, repository, path, commit and declared grants. Verification does not reread GitHub or compare remote metadata settings. Use a single deployment owner and avoid competing syncs.
 
+### Flights linked to GitHub
+
+Since release `v2.0.1-2026-12-565`, MotherDuck can also link a Flight to a branch or tag. A push there updates the Flight as its owner, without Blueprints. You can create a link in the web app, with [`motherduck github flight`](motherduck-cli.md#command-map) or in SQL. **Choose one deployment owner for each Flight:**
+
+| You want | Use |
+| --- | --- |
+| Reviewed commits, previews, grants and shares deployed together | A local source or a pinned `github` source in Blueprints, with no link. |
+| Every push to a branch to go live | A MotherDuck link, with no enabled Blueprints package for the Flight. |
+
+Anyone who can push to a linked branch changes code that runs with the Flight owner's access. If that owner is your deployment service account, protect the branch accordingly.
+
+- **Active link.** `plan` and `deploy` stop before any write, whatever the link's state, because MotherDuck refuses changes to what the link syncs. Set `deploy: false` to keep GitHub as the source. To deploy from Blueprints, run `motherduck github flight unlink FLIGHT_UUID`, which keeps the live version.
+- **Paused link.** Deployment works and `plan` adds a note. Resuming the link replaces the deployed source with the folder's latest commit.
+- **Verification.** `verify` does not fail on a link alone. It still fails if a pinned source no longer matches the live commit.
+- **Older extensions.** The action's Python 3.10 fallback cannot read links. MotherDuck still refuses the update there, but earlier resources in the same deployment may already have changed.
+
 ## Dives
 
 A Dive mount chooses exactly one data source:

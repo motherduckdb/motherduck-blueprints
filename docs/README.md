@@ -2,7 +2,7 @@
 
 **New project?** [Try the Wikipedia dashboard](setup-your-repository.md) or [check the example locally](setup-your-repository.md#work-locally-optional) without a MotherDuck token.
 
-**Existing project?** [Import live resources](adopt-existing-resources.md), [add Blueprints to a repository](setup-your-repository.md#add-blueprints-to-an-existing-repository), or [upgrade to 0.13.0](tooling-and-schema-versioning.md#upgrade-to-0130).
+**Existing project?** [Import live resources](adopt-existing-resources.md), [add Blueprints to a repository](setup-your-repository.md#add-blueprints-to-an-existing-repository), or [upgrade to 0.14.0](tooling-and-schema-versioning.md#upgrade-to-0140).
 
 ## By task
 

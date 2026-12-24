@@ -129,7 +129,7 @@ Share URLs are committed to Git in this form. The provider marks `motherduck_sha
 
 **Terraform-owned roles, secrets, and tokens.** Reference them by name. Share `grants.roles` can name a role that only Terraform declares. A Flight's `secrets` can list `motherduck_secret` names, and `accessTokenName` can name a `motherduck_access_token`. Put Terraform database names in a Flight's `config`.
 
-For a [GitHub-sourced Flight](blueprint-yml-reference.md#github-flight-sources), keep a single writer. Check Terraform and any existing GitHub sync before binding the UUID. Review the secret and token names in `flight.metadata.json` before opting into `includeConfig`.
+For a [GitHub-sourced Flight](blueprint-yml-reference.md#github-flight-sources), keep a single writer. Check Terraform and any [MotherDuck GitHub link](blueprint-yml-reference.md#flights-linked-to-github) before binding the UUID. Review the secret and token names in `flight.metadata.json` before opting into `includeConfig`.
 
 ## Grants on Dives and Flights
 

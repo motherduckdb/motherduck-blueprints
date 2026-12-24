@@ -53,7 +53,7 @@ By default, preview and production use the same credentials. Only allow trusted 
 | Use a Flight from a connected repository | [Pin its GitHub folder to a commit](docs/blueprint-yml-reference.md#github-flight-sources) and [inspect Flight hours by run](docs/repository-reference.md#flight-usage). |
 | Keep Terraform in charge of the platform | [Decide which tool manages each object and grant](docs/use-with-terraform.md). |
 | Fix a failed deployment | [Troubleshooting](docs/setup-your-repository.md#if-something-does-not-work) · [Check live state](docs/github-action.md#checks-before-and-after-deployment) |
-| Upgrade to 0.13.0 | [Review the upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0130). Existing manifests can keep `schemaVersion: 1`. |
+| Upgrade to 0.14.0 | [Review the upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0140). Existing manifests can keep `schemaVersion: 1`. |
 
 ## Working with an agent
 
