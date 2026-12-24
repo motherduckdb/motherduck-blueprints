@@ -2027,7 +2027,8 @@ class Deployer:
             record.action = "error"
             note = (
                 f"linked to GitHub folder {folder} (state: {state}), so pushes there update this Flight and MotherDuck "
-                "refuses other changes to what the link syncs. Next: set deploy: false to keep GitHub as the source, or "
+                "refuses other changes to what the link syncs. Next: to keep GitHub as the source, set "
+                f"targets.{self.target}.deploy: false on this Flight, which leaves its other targets enabled, or "
                 f"run `motherduck github flight unlink {record.id}` to deploy it from Blueprints"
                 + breaking_change("flight-github-link")
             )
