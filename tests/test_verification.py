@@ -107,7 +107,7 @@ def test_created_flight_id_is_captured_and_compared(monkeypatch: pytest.MonkeyPa
     deployer = Deployer(Project(FIXTURE))
     created = record(action="create", resource_id=None)
     monkeypatch.setattr(deployer, "_sql", lambda statement: "")
-    monkeypatch.setattr(deployer, "_list_flight_ids", lambda name: ["created-id"])
+    monkeypatch.setattr(deployer, "_list_owned_flight_ids", lambda name: ["created-id"])
     deployer._deploy_flight(
         {"name": "Example", "sourcePath": "main.py", "requirementsPath": "requirements.txt"},
         "prod", created,

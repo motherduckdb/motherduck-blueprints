@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import http.client
 import json
 import os
 import re
@@ -41,21 +42,19 @@ SAFE_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def load_runtime_config() -> dict[str, str]:
-    """Accept config from common Flight/env shapes, falling back to defaults."""
-    raw = (
-        os.getenv("MOTHERDUCK_FLIGHT_CONFIG")
-        or os.getenv("FLIGHT_CONFIG")
-        or os.getenv("CONFIG")
-    )
-    if not raw:
-        return {}
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-    if not isinstance(parsed, dict):
-        return {}
-    return {str(k): str(v) for k, v in parsed.items()}
+    """Read optional JSON config. Present but invalid config fails the run."""
+    for variable in ("MOTHERDUCK_FLIGHT_CONFIG", "FLIGHT_CONFIG", "CONFIG"):
+        raw = os.getenv(variable)
+        if not raw:
+            continue
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise SystemExit(f"{variable} is not valid JSON ({exc.msg}); refusing to fall back to defaults") from exc
+        if not isinstance(parsed, dict):
+            raise SystemExit(f"{variable} must be a JSON object; refusing to fall back to defaults")
+        return {str(key): str(value) for key, value in parsed.items()}
+    return {}
 
 
 RUNTIME_CONFIG = load_runtime_config()
@@ -132,7 +131,8 @@ def fetch_json(url: str, user_agent: str, retries: int = 3) -> dict[str, Any]:
             if not retryable or attempt == retries:
                 raise
             time.sleep(attempt * 2)
-        except urllib.error.URLError:
+        except (OSError, http.client.HTTPException):
+            # Timeouts and dropped connections while reading the body are not URLErrors.
             if attempt == retries:
                 raise
             time.sleep(attempt * 2)
@@ -147,7 +147,8 @@ def fetch_pageviews() -> list[tuple[str, str, str, str, str, dt.date, int, dt.da
     granularity = setting("granularity")
     days_back = int(setting("days_back"))
     user_agent = setting("user_agent")
-    articles = [a.strip() for a in setting("articles").split(",") if a.strip()]
+    # A repeated article would load the same rows twice and break the primary key.
+    articles = list(dict.fromkeys(a.strip() for a in setting("articles").split(",") if a.strip()))
 
     if not articles:
         raise ValueError("At least one article must be configured")
@@ -246,20 +247,10 @@ def upsert_rows(
         "INSERT INTO incoming_pageviews VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         rows,
     )
+    # One statement, so a failed run cannot delete rows without writing their replacements.
     con.execute(
         f"""
-        DELETE FROM {schema_ident}.pageviews_daily AS target
-        USING incoming_pageviews AS incoming
-        WHERE target.project = incoming.project
-          AND target.article = incoming.article
-          AND target.access = incoming.access
-          AND target.agent = incoming.agent
-          AND target.viewed_on = incoming.viewed_on
-        """
-    )
-    con.execute(
-        f"""
-        INSERT INTO {schema_ident}.pageviews_daily
+        INSERT OR REPLACE INTO {schema_ident}.pageviews_daily
         SELECT
           project,
           article,

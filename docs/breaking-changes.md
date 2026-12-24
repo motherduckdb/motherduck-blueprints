@@ -10,6 +10,35 @@ This page lists every backward-incompatible change in MotherDuck Blueprints, new
 
 Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, **Find**, **Fix**, and **Implemented in**.
 
+## v0.14.1
+
+### schedule-cron-never-runs
+
+- **Changed in:** v0.14.1
+- **What changed:** validation rejects a `scheduleCron` range that runs backwards, such as `30-10`, and a day of month that never occurs in the chosen months, such as `0 0 31 2 *`. MotherDuck refuses both. Before, they passed validation and the Flight create or update failed at deploy time, after earlier resources in the deployment were applied. An empty step, such as `*/ * * * *`, is now also reported under [schedule-cron-fields](#schedule-cron-fields).
+- **Symptom:** `make validate` fails with `must use a range whose start is not after its end` or `never occurs in the configured months`.
+- **Find:** `make validate`.
+- **Fix:** write the range in ascending order, split a range that wraps around, for example `22-23,0-5`, or choose a day that exists in one of the months.
+- **Implemented in:** `md_blueprints.project.cron_problem`.
+
+### name-shared-with-bound-resource
+
+- **Changed in:** v0.14.1
+- **What changed:** validation rejects 2 enabled Flights, Dives or Guides with the same name in one target when one sets `id` and another does not. Blueprints finds the one without an `id` by name, so both packages could update the same live resource and overwrite each other. Previously only equal names without an `id`, or equal ids, were reported.
+- **Symptom:** `make validate` fails with `Duplicate names in target <target>` and `but only <resource> sets an id`.
+- **Find:** `make validate`.
+- **Fix:** rename one of them, set `id` on both, or set `deploy: false` on the one that should not deploy.
+- **Implemented in:** `md_blueprints.project.Project._validate_uniqueness`.
+
+### flight-owned-by-someone-else
+
+- **Changed in:** v0.14.1
+- **What changed:** a Flight without an `id` matches only Flights that the deployment identity owns. An organization admin sees everyone's Flights, so a colleague's Flight with the same name could previously be matched or reported as a duplicate. When only someone else's Flight has the name, `plan` and `deploy` now stop before any write. Before, the deployment failed when it reached the Flight, because MotherDuck lets only the creator update it.
+- **Symptom:** the plan fails with `a Flight with this name belongs to another owner`.
+- **Find:** run `motherduck flight list --all --output json` with the deployment identity and compare `owner_name`.
+- **Fix:** deploy with the identity that owns the Flight, or rename or delete the other Flight.
+- **Implemented in:** `md_blueprints.deploy.Deployer._list_owned_flight_ids` and `_deploy_plan_records`.
+
 ## v0.14.0
 
 ### flight-github-link

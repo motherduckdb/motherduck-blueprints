@@ -348,7 +348,7 @@ export default function NcsFieldRecoveryExplorer() {
             />
             <span className="sr-only">Loading field recovery ranking</span>
           </div>
-        ) : rankingRows.length === 0 ? (
+        ) : rankingQuery.isError ? null : rankingRows.length === 0 ? (
           <p className="text-sm py-12 text-center" style={{ color: "#6a6a6a" }}>
             No fields with an official oil recovery ratio match these filters.
           </p>
@@ -464,7 +464,7 @@ export default function NcsFieldRecoveryExplorer() {
                     <td className="py-3">{S(row.operator_name)}</td>
                     <td className="py-3 text-right">{formatVolume(row.remaining_oe_mill_sm3)}</td>
                     <td className="py-3 text-right">{formatVolume(row.remaining_oil_mill_sm3)}</td>
-                    <td className="py-3 text-right">{formatPercent(row.produced_share_pct)}</td>
+                    <td className="py-3 text-right">{formatOptionalPercent(row.produced_share_pct)}</td>
                   </tr>
                 ))}
               </tbody>

@@ -368,6 +368,54 @@ def test_flight_runtime_and_instance_size_reach_motherduck(starter: Path, md_cli
     assert not any("pragma_version()" in query or "MD_UPDATE_FLIGHT" in query for query in fake.queries())
 
 
+@pytest.mark.parametrize("owned", [True, False])
+def test_a_same_named_flight_of_another_owner_is_never_a_match(starter: Path, md_cli: Cli, owned: bool) -> None:
+    # An admin deployment identity lists every Flight in the organization.
+    fake = md_cli.fake
+    other = "00000000-0000-0000-0000-000000000801"
+    own = "00000000-0000-0000-0000-000000000802"
+    flights = {other: {"name": "wikipedia-pageviews", "owner": "someone@example.test", "schedule": ""}}
+    if owned:
+        flights[own] = {"name": "wikipedia-pageviews", "owner": "ci@example.test", "schedule": ""}
+    fake.seed(flights=flights)
+
+    result = md_cli.run("deploy", "--root", str(starter))
+    changed = [query for query in fake.queries() if "MD_UPDATE_FLIGHT" in query or "MD_CREATE_" in query]
+    if owned:
+        assert result.returncode == 0, result
+        assert any(own in query for query in changed) and not any(other in query for query in changed)
+    else:
+        assert result.returncode != 0 and "belongs to another owner" in result.stderr + result.stdout
+        assert changed == []
+
+
+def test_an_uppercase_id_binds_the_same_flight(starter: Path, md_cli: Cli) -> None:
+    fake = md_cli.fake
+    flight_id = "00000000-0000-0000-0000-000000000abc"
+    fake.seed(flights={flight_id: {"name": "old name", "owner": "ci@example.test", "schedule": ""}})
+    flight_target(starter, "prod", id=flight_id.upper())
+    md_cli.ok("deploy", "--root", str(starter))
+    assert fake.state()["flights"][flight_id]["name"] == "wikipedia-pageviews"
+
+
+def test_a_name_shared_with_a_bound_flight_is_rejected(starter: Path, md_cli: Cli) -> None:
+    flight_target(starter, "prod", id="00000000-0000-0000-0000-000000000abc")
+    source = starter / "flights/wikipedia-pageviews-ingest"
+    shutil.copytree(source, starter / "flights/copy")
+
+    def rename(data: dict[str, Any]) -> None:
+        data["name"] = "copy"
+        data["resources"].pop("shares", None)
+        data.pop("outputs", None)
+        data["resources"]["flights"]["pageviews_loader"]["config"] = {}
+        data["resources"]["flights"]["pageviews_loader"]["targets"].pop("prod")
+        data["resources"]["flights"]["pageviews_loader"]["targets"]["preview"]["name"] = "copy:${target.branch}"
+
+    edit_yaml(starter / "flights/copy/blueprint.yml", rename)
+    result = md_cli.run("validate", "--root", str(starter))
+    assert result.returncode != 0 and "#name-shared-with-bound-resource" in result.stderr
+
+
 def test_roles_and_share_grants_reconcile_with_authoritative_revocations(starter: Path, md_cli: Cli) -> None:
     fake = md_cli.fake
     write_yaml(starter / "roles/finance-team/blueprint.yml", {

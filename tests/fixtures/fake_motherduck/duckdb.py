@@ -246,7 +246,10 @@ class MockConnection:
             first_page = not offset or offset.group(1) == "0"
             return MockResult([(run, status)] if run and first_page else [])
         if "MD_LIST_FLIGHTS" in query:
-            rows = [(flight_id, str(flight["name"])) for flight_id, flight in state["flights"].items()]
+            rows = [
+                (flight_id, str(flight["name"])) for flight_id, flight in state["flights"].items()
+                if '"owner_only" := true' not in query or flight.get("owner", self._user(state)) == self._user(state)
+            ]
             if os.environ.get("MOCK_DUPLICATE_FLIGHTS", "false") == "true":
                 name = "wikipedia-pageviews:feature/mock-test (Preview)"
                 rows = [("00000000-0000-0000-0000-000000000011", name), ("00000000-0000-0000-0000-000000000012", name)]

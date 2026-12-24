@@ -696,6 +696,9 @@ def test_target_mode_must_be_preview_or_production(tmp_path: Path) -> None:
     ("17 6 * * *", True), ("*/15 * * * *", True), ("0 9-17/2 * * 1-5", True), ("0 0 1,15 * 7", True),
     ("0 6 * *", False), ("99 99 * * *", False), ("0 6 * * MON", False), ("0 6 * * 1-2-3", False),
     ("*/0 * * * *", False), ("0 9-17/0 * * *", False),
+    ("*/ * * * *", False), ("5/ * * * *", False), ("\u00b2 * * * *", False), ("30-10 * * * *", False),
+    ("0 0 31 2 *", False), ("0 0 30,31 2 *", False), ("0 0 31 4,6,9,11 *", False), ("0 0 31 4/2 *", True),
+    ("0 0 29 2 *", True), ("0 0 31 2 1", True), ("0 0 31 */2 *", True), ("0 0 */31 2 *", True), ("5-5 * * * *", True),
 ])
 def test_schedule_cron_is_checked_field_by_field(schedule: str, accepted: bool) -> None:
     from md_blueprints.project import cron_problem

@@ -1041,6 +1041,13 @@ class Project:
                 f"{location}{label} is invalid for target {target!r} after applying targets.{target} "
                 f"overrides and templates: {exc}"
             ) from exc
+        # MotherDuck returns lowercase, hyphenated ids, and every later comparison is textual.
+        if resource.get("id"):
+            resource["id"] = str(UUID(str(resource["id"])))
+        references = resource.get("references")
+        for reference in references if isinstance(references, list) else []:
+            if isinstance(reference, dict) and reference.get("uuid"):
+                reference["uuid"] = str(UUID(str(reference["uuid"])))
 
     def _extract_variable_values(self, variables: object) -> dict[str, object]:
         if not isinstance(variables, dict):
@@ -1103,6 +1110,31 @@ class Project:
             ],
         }
         problems: list[str] = []
+        # A resource without an id is found by name, so it would also update a bound resource with that name.
+        named: dict[str, list[tuple[object, str, bool]]] = {
+            "Flight name": [
+                (flight["name"], f"{bp.name}.flights.{key}", bool(flight.get("id")))
+                for bp in rendered_blueprints for key, flight in bp.flights.items() if flight.get("deploy") is not False
+            ],
+            "Dive title": [
+                (dive["title"], f"{bp.name}.dives.{key}", bool(dive.get("id")))
+                for bp in rendered_blueprints for key, dive in bp.dives.items() if dive.get("deploy") is not False
+            ],
+            "Guide topic/title": [
+                (f"{guide.get('topic', '')}\0{guide['title']}", f"{bp.name}.guides.{key}", bool(guide.get("id")))
+                for bp in rendered_blueprints for key, guide in bp.guides.items() if guide.get("deploy")
+            ],
+        }
+        for label, entries in named.items():
+            for name in sorted({str(name) for name, _, bound in entries if bound}):
+                users = [(owner, bound) for value, owner, bound in entries if str(value) == name]
+                if not all(bound for _, bound in users):
+                    problems.append(
+                        f"- {label} {name.replace(chr(0), ' / ')!r} is used by "
+                        f"{' and '.join(owner for owner, _ in users)}, but only "
+                        f"{' and '.join(owner for owner, bound in users if bound)} sets an id"
+                        + breaking_change("name-shared-with-bound-resource")
+                    )
         for label, values in checks.items():
             owners: dict[str, list[str]] = {}
             for value, owner in values:
@@ -1231,7 +1263,11 @@ class Project:
                 validate_python(Path(str(flight["sourcePath"])))
             schedule = str(flight.get("scheduleCron", ""))
             if schedule and (problem := cron_problem(schedule)):
-                entry = "schedule-cron-zero-step" if problem.endswith(ZERO_STEP_PROBLEM) else "schedule-cron-fields"
+                entry = (
+                    "schedule-cron-zero-step" if problem.endswith(ZERO_STEP_PROBLEM)
+                    else "schedule-cron-never-runs" if problem.endswith((DESCENDING_RANGE_PROBLEM, NEVER_RUNS_PROBLEM))
+                    else "schedule-cron-fields"
+                )
                 raise ValidationError(
                     f"flights.{key}.scheduleCron {schedule!r} is not a valid 5-field UTC cron expression: {problem}."
                     + breaking_change(entry)
@@ -1524,7 +1560,11 @@ class Project:
                             f"{producer_name}.{resource_key}; set deploy: true or configure its id"
                         )
 
+CRON_NUMBER = re.compile(r"[0-9]+")
 ZERO_STEP_PROBLEM = "must use a step of 1 or more"
+DESCENDING_RANGE_PROBLEM = "must use a range whose start is not after its end"
+NEVER_RUNS_PROBLEM = "never occurs in the configured months"
+DAYS_IN_MONTH = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 CRON_FIELDS = (("minute", 0, 59), ("hour", 0, 23), ("day of month", 1, 31), ("month", 1, 12), ("day of week", 0, 7))
 
 
@@ -1535,18 +1575,37 @@ def cron_problem(expression: str) -> str | None:
         return f"expected 5 fields (minute hour day-of-month month day-of-week), got {len(fields)}"
     for field_text, (label, low, high) in zip(fields, CRON_FIELDS):
         for part in field_text.split(","):
-            base, _, step = part.partition("/")
+            base, slash, step = part.partition("/")
             bounds = [] if base == "*" else base.split("-")
             if (
-                not part or len(bounds) > 2 or (step and not step.isdigit())
-                or not all(bound.isdigit() for bound in bounds)
+                not part or len(bounds) > 2 or (slash and not CRON_NUMBER.fullmatch(step))
+                or not all(CRON_NUMBER.fullmatch(bound) for bound in bounds)
             ):
                 return f"{label} field {field_text!r} may use only digits and * , / -"
             if any(not low <= int(bound) <= high for bound in bounds):
                 return f"{label} field {field_text!r} must stay within {low}-{high}"
             if step and int(step) == 0:
                 return f"{label} field {field_text!r} {ZERO_STEP_PROBLEM}"
+            if len(bounds) == 2 and int(bounds[0]) > int(bounds[1]):
+                return f"{label} field {field_text!r} {DESCENDING_RANGE_PROBLEM}"
+    if fields[4] == "*":
+        # With a day of week, cron fires when either day field matches, so those schedules do run.
+        first_day = min(cron_values(fields[2], 1, 31))
+        if first_day > max(DAYS_IN_MONTH[month - 1] for month in cron_values(fields[3], 1, 12)):
+            return f"day of month {first_day} {NEVER_RUNS_PROBLEM}"
     return None
+
+
+def cron_values(field_text: str, low: int, high: int) -> set[int]:
+    """The values that a checked cron field matches. ``N/S`` runs from N to the end of the field."""
+    values: set[int] = set()
+    for part in field_text.split(","):
+        base, _, step = part.partition("/")
+        start, _, end = base.partition("-")
+        first = low if base == "*" else int(start)
+        last = int(end) if end else high if step or base == "*" else first
+        values.update(range(first, last + 1, int(step or 1)))
+    return values
 
 
 def nested_dict(node: object, *path: str) -> object | None:
