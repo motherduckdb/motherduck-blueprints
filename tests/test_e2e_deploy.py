@@ -346,6 +346,53 @@ def test_dive_status_is_managed_only_when_declared(tmp_path: Path, md_cli: Cli) 
     assert fake.state()["dives"][created]["status"] == "endorsed"
 
 
+def test_unchanged_dive_appends_no_version(tmp_path: Path, md_cli: Cli) -> None:
+    root = tmp_path / "simple"
+    shutil.copytree(FIXTURES / "simple", root)
+    fake = md_cli.fake
+    manifest = root / "blueprints/simple-dive/blueprint.yml"
+    source = root / "blueprints/simple-dive/src/dive.tsx"
+
+    def deploy() -> str:
+        fake.clear_log()
+        return md_cli.ok("deploy", "--root", str(root)).stderr
+
+    def dive() -> dict[str, Any]:
+        live: dict[str, Any] = next(iter(fake.state()["dives"].values()))
+        return live
+
+    def edit(**values: object) -> None:
+        edit_yaml(manifest, lambda data: data["resources"]["dives"]["example"].update(values))
+
+    deploy()
+    assert "no new version" in deploy()
+    assert fake.mutations() == [] and dive()["versions"] == 1
+
+    # A new description and status reach MotherDuck without a version.
+    edit(description="Weekly numbers", status="ready")
+    deploy()
+    assert (dive()["versions"], dive()["description"], dive()["status"]) == (1, "Weekly numbers", "ready")
+
+    source.write_text(source.read_text(encoding="utf-8") + "// edited\n", encoding="utf-8")
+    deploy()
+    assert dive()["versions"] == 2 and dive()["content"].endswith("// edited\n")
+
+    edit(requiredResources=[{"url": "md:_share/simple/00000000-0000-0000-0000-000000000009", "alias": "simple"}])
+    deploy()
+    assert dive()["versions"] == 3 and dive()["required_resources"][0]["url"].endswith("9")
+
+    # Only the recorded mounts differ, for example after an edit outside Blueprints.
+    live_id = fake.ids("dives")["Simple Dive"]
+    fake.seed(dives={live_id: {**dive(), "required_resources": []}})
+    deploy()
+    assert dive()["versions"] == 4 and dive()["required_resources"]
+
+    # A Dive that cannot be read is written as before.
+    fake.seed(failures={"MD_GET_DIVE_VERSION(": "temporary failure"})
+    deploy()
+    assert dive()["versions"] == 5
+
+
 def test_flight_runtime_and_instance_size_reach_motherduck(starter: Path, md_cli: Cli) -> None:
     fake = md_cli.fake
     fake.seed(duckdb_version="v1.6.0")

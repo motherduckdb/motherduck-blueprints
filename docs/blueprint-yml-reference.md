@@ -306,6 +306,8 @@ A Dive requires `title`, `source`, and a `requiredResources` array, which may be
 
 The deployer replaces the `export const REQUIRED_DATABASES = ...` declaration (single-line or multi-line) in local-preview source with one built from the target's rendered mounts, and passes the same mounts to MotherDuck as the version's `required_resources`. The Dive viewer attaches what the deployed source exports, so each target's Dive reads the shares that target declares. A Dive with an empty `requiredResources` is deployed without the export. Declare every database the Dive reads: `plan` and `deploy` stop when the source's export mounts an alias that `requiredResources` does not declare, or when the source binds or exports `REQUIRED_DATABASES` in another form, such as `export let` or a bundler's `export { REQUIRED_DATABASES }`. Only that exact name is replaced; an export such as `REQUIRED_DATABASES_BY_ENV` stays in the deployed source.
 
+Deploy adds a Dive version only when the source or the mounts differ from the live Dive, so redeploying an unchanged Dive adds nothing to its history.
+
 `grants` decides who can open the Dive. Its owner, the deployment identity, can always open it; everyone else needs a `read` grant. Deploy issues `GRANT READ ON DIVE` after it creates or updates the Dive.
 
 ```yaml

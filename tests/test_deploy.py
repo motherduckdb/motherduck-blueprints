@@ -1121,6 +1121,7 @@ def test_preview_dive_row_escapes_pipes_in_titles(monkeypatch: pytest.MonkeyPatc
     source = tmp_path / "dive.tsx"
     source.write_text("export default function Dive() { return null; }\n", encoding="utf-8")
     monkeypatch.setattr(deployer, "_sql", lambda statement: "")
+    monkeypatch.setattr(deployer, "_query_rows", lambda statement: [])
     title = "Ops | Revenue:feat-x (Preview)"
     dive: dict[str, object] = {"title": title, "sourcePath": str(source), "requiredResources": [], "status": "draft"}
     plan = PlanRecord("ops", "dive", "dashboard", title, "update", True, "dive-id", desired_status="draft")

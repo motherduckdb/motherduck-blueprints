@@ -6,6 +6,10 @@ Update this file in every pull request. Add entries under `Unreleased` until the
 
 ## Unreleased
 
+- Redeploying an unchanged Dive no longer adds an identical version to its history. Deploy compares the live source, mounts, title and description, and writes only what differs. Grants and status are still applied. If the live Dive cannot be read, it is updated as before. Flights are still updated on every deployment, so that scheduled runs pick up changed secrets.
+- **Breaking:** Validation rejects [Dive, requirements and chart files that are not UTF-8](docs/breaking-changes.md#source-files-utf8) and names the file. Before, they passed validation and failed later.
+- The package and action pins are updated to 0.16.0.
+
 ## v0.15.0 - 2026-12-24
 
 Keep `schemaVersion: 1`. Follow the [upgrade checklist](docs/tooling-and-schema-versioning.md#upgrade-to-0150). Run `make validate` before merging, because it is stricter in this release.

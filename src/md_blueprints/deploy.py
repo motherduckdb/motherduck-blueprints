@@ -2337,14 +2337,25 @@ class Deployer:
                 f"required_resources = {required_resources_sql})"
             ).strip()
         elif plan.action == "update":
-            print(f"  Updating existing dive '{title}' ({plan.id})...", file=sys.stderr)
-            self._sql(
-                f"SET VARIABLE content = {content_sql}; "
-                f"FROM MD_UPDATE_DIVE_CONTENT(id = '{plan.id}'::UUID, content = getvariable('content'), "
-                f"api_version = 1, required_resources = {required_resources_sql}); "
-                f"FROM MD_UPDATE_DIVE_METADATA(id = '{plan.id}'::UUID, title = {title_sql}, "
-                f"description = {description_sql});"
-            )
+            content_matches, metadata_matches = self._live_dive_matches(dive, content_sql, mounts, str(plan.id))
+            statements = []
+            if not content_matches:
+                statements += [
+                    f"SET VARIABLE content = {content_sql};",
+                    f"FROM MD_UPDATE_DIVE_CONTENT(id = '{plan.id}'::UUID, content = getvariable('content'), "
+                    f"api_version = 1, required_resources = {required_resources_sql});",
+                ]
+            if not metadata_matches:
+                statements.append(
+                    f"FROM MD_UPDATE_DIVE_METADATA(id = '{plan.id}'::UUID, title = {title_sql}, "
+                    f"description = {description_sql});"
+                )
+            if content_matches:
+                print(f"  Dive '{title}' ({plan.id}) has the same source and mounts; no new version.", file=sys.stderr)
+            else:
+                print(f"  Updating existing dive '{title}' ({plan.id})...", file=sys.stderr)
+            if statements:
+                self._sql(" ".join(statements))
             dive_id = str(plan.id)
         else:
             raise ValidationError(f"Cannot deploy Dive {title} with plan action {plan.action}")
@@ -2373,6 +2384,39 @@ class Deployer:
             if target == "preview"
             else None
         )
+
+    def _live_dive_matches(
+        self, dive: dict[str, object], content_sql: str, mounts: list[tuple[str, str]], dive_id: str,
+    ) -> tuple[bool, bool]:
+        """Whether the live Dive already has this source with these mounts, and this title with this description.
+
+        MD_UPDATE_DIVE_CONTENT adds a version even when nothing changed. Anything that cannot be read or
+        recognized counts as different, so the deployment writes it.
+        """
+        id_sql = f"{sql_string(dive_id)}::UUID"
+        try:
+            # SQL compares the exact text that would be uploaded.
+            rows = self._query_rows(
+                f"SET VARIABLE content = {content_sql}; "
+                "SELECT title, description, current_version, content = getvariable('content') "
+                f"FROM MD_GET_DIVE(id := {id_sql})"
+            )
+            if len(rows) != 1 or len(rows[0]) != 4:
+                return False, False
+            title, description, version, same_content = rows[0]
+            metadata_matches = title == str(dive["title"]) and (description or "") == str(dive.get("description") or "")
+            if same_content is not True:
+                return False, metadata_matches
+            rows = self._query_rows(
+                "SELECT api_version, to_json(required_resources)::VARCHAR "
+                f"FROM MD_GET_DIVE_VERSION(id := {id_sql}, version := {int(str(version))}::UINTEGER)"
+            )
+            if len(rows) != 1 or len(rows[0]) != 2 or str(rows[0][0]) != "1":
+                return False, metadata_matches
+            live_mounts = [(item["url"], item["alias"]) for item in json.loads(str(rows[0][1] or "[]")) or []]
+        except (CommandError, ValueError, TypeError, KeyError):
+            return False, False
+        return sorted(live_mounts) == sorted(mounts), metadata_matches
 
     @staticmethod
     def _dive_content_sql(source_path: str, mounts: list[tuple[str, str]] | None = None) -> str:

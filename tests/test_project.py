@@ -718,7 +718,7 @@ def test_unknown_template_references_suggest_the_closest_name(tmp_path: Path) ->
         Project(tmp_path).validate(targets=["prod"])
 
 
-@pytest.mark.parametrize("source", ["src/flight.py", "guide.md"])
+@pytest.mark.parametrize("source", ["src/flight.py", "src/requirements.txt", "src/chart.mmd", "src/dive.tsx", "guide.md"])
 def test_non_utf8_sources_name_the_file(tmp_path: Path, source: str) -> None:
     import shutil
 
@@ -732,6 +732,13 @@ def test_non_utf8_sources_name_the_file(tmp_path: Path, source: str) -> None:
             ),
             encoding="utf-8",
         )
+    if source == "src/chart.mmd":
+        manifest = package / "blueprint.yml"
+        text = manifest.read_text(encoding="utf-8")
+        line = next(line for line in text.splitlines() if line.strip().startswith("requirements:"))
+        chart = line.replace(line.strip(), f"chart: {source}")
+        manifest.write_text(text.replace(line, f"{line}\n{chart}", 1), encoding="utf-8")
+    assert source in {"guide.md", "src/chart.mmd"} or (package / source).is_file()
     (package / source).write_bytes(b'x = "caf\xe9"\n')
 
     with pytest.raises(ValidationError, match=rf"Could not read .*{re.escape(source)}: the file is not UTF-8 text"):

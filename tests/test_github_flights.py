@@ -224,6 +224,8 @@ def test_mixed_setup_guide_leaves_the_linked_flight_to_github(starter: Path, md_
     fake.seed(flights=flights, flight_grantees={flight_id: [["fake org", "organization"]]})
     fake.clear_log()
     live = fake.state()["flights"][flight_id]
+    dive, = (starter / "dives/wikipedia-pageviews").rglob("dive.tsx")
+    dive.write_text(dive.read_text(encoding="utf-8") + "// edited\n", encoding="utf-8")
     md_cli.ok("deploy", *prod)
     assert fake.state()["flights"][flight_id] == live
     assert fake.mutations() and not [query for query in fake.mutations() if "FLIGHT" in query]
