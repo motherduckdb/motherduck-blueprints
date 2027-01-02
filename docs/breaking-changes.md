@@ -10,6 +10,17 @@ This page lists every backward-incompatible change in MotherDuck Blueprints, new
 
 Each entry has the same fields: **Changed in**, **What changed**, **Symptom**, **Find**, **Fix**, and **Implemented in**.
 
+## v0.16.0
+
+### source-files-utf8
+
+- **Changed in:** v0.16.0
+- **What changed:** validation rejects a Dive source, or a local Flight's requirements or chart file, that is not UTF-8 text. Flight source and Guides were already checked. Before, such a file passed validation. A Dive then stopped `plan` and `deploy` with a decoding error that did not name the file, and a requirements or chart file was only read during the deployment. A resource with `deploy: false` is checked too.
+- **Symptom:** `make validate` fails with `the file is not UTF-8 text`.
+- **Find:** `make validate`.
+- **Fix:** save the named file with UTF-8 encoding.
+- **Implemented in:** `md_blueprints.project.require_text_file`.
+
 ## v0.15.0
 
 ### schedule-cron-never-runs

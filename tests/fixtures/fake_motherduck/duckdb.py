@@ -80,6 +80,22 @@ def _read_text_argument(query: str) -> str:
     return Path(path).read_bytes().decode("utf-8") if path else ""
 
 
+def _dive_content(query: str) -> str:
+    """The text that `SET VARIABLE content = (...)` uploads, in each form md-blueprints writes."""
+    declaration = _optional_string(query, r"SET VARIABLE content = \((?:SELECT )?") or ""
+    if "read_text(" not in query:
+        return declaration
+    return declaration + re.sub(r"export const REQUIRED_DATABASES\b[^\n]*(\n|$)", "", _read_text_argument(query))
+
+
+def _dive_mounts(query: str) -> list[dict[str, str]]:
+    segment = query[query.index("required_resources = "):]
+    return [
+        {"url": url.replace("''", "'"), "alias": alias.replace("''", "'")}
+        for url, alias in re.findall(r"\{'url': " + STRING + r", 'alias': " + STRING + r"\}", segment)
+    ]
+
+
 def _references_literal(query: str, prefix: str) -> str:
     match = re.search(prefix + r"(\[.*?\])(?:;|, \"|\))", query, flags=re.DOTALL)
     return match.group(1) if match else "[]"
@@ -357,20 +373,40 @@ class MockConnection:
                 "title": _string(query, r"MD_CREATE_DIVE\(title = "),
                 "status": "draft",
                 "owner": self._user(state),
+                "description": _string(query, r"description = "),
+                "content": _dive_content(query),
+                "required_resources": _dive_mounts(query),
+                "versions": 1,
             }
             state["dive_grantees"][dive_id] = []
             return MockResult([(dive_id,)])
         if "MD_UPDATE_DIVE" in query:
             dive_id = _string(query, r"\(id = ")
             dive = self._dive(state, dive_id)
+            if "MD_UPDATE_DIVE_CONTENT" in query:
+                dive["content"] = _dive_content(query)
+                dive["required_resources"] = _dive_mounts(query)
+                dive["versions"] = int(dive.get("versions", 1)) + 1
             if "MD_UPDATE_DIVE_METADATA" in query:
-                dive["title"] = _string(query, r"MD_UPDATE_DIVE_METADATA\(id = '[^']*'::UUID, title = ")
+                segment = query[query.index("MD_UPDATE_DIVE_METADATA"):]
+                dive["title"] = _string(segment, r"title = ")
+                dive["description"] = _string(segment, r"description = ")
             if "MD_UPDATE_DIVE_STATUS" in query and not state.get("ignore_dive_status"):
                 dive["status"] = _string(query, r"status = ")
             return MockResult([])
         if "MD_DELETE_DIVE" in query:
             state["dives"].pop(_string(query, r"MD_DELETE_DIVE\(id\s*=\s*"), None)
             return MockResult([])
+        if "MD_GET_DIVE(" in query and "getvariable('content')" in query:
+            dive = self._dive(state, _string(query, r"MD_GET_DIVE\(id := "))
+            content = dive.get("content")
+            return MockResult([(
+                dive["title"], dive.get("description"), dive.get("versions", 1),
+                None if content is None else content == _dive_content(query),
+            )])
+        if "MD_GET_DIVE_VERSION(" in query:
+            dive = self._dive(state, _string(query, r"id := "))
+            return MockResult([(1, json.dumps(dive.get("required_resources", [])))])
         if "MD_GET_DIVE(" in query:
             dive_id = _string(query, r"id := ")
             return self._by_id(query, dive_id, self._dive(state, dive_id), {"id": dive_id})

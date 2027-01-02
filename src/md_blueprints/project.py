@@ -1257,9 +1257,9 @@ class Project:
             require_nonempty(flight.get("name"), f"flights.{key}.name")
             if "github" not in flight:
                 require_file(Path(str(flight["sourcePath"])))
-                require_file(Path(str(flight["requirementsPath"])))
+                require_text_file(Path(str(flight["requirementsPath"])))
                 if flight.get("chartPath"):
-                    require_file(Path(str(flight["chartPath"])))
+                    require_text_file(Path(str(flight["chartPath"])))
                 validate_python(Path(str(flight["sourcePath"])))
             schedule = str(flight.get("scheduleCron", ""))
             if schedule and (problem := cron_problem(schedule)):
@@ -1297,7 +1297,7 @@ class Project:
         for key, dive in blueprint.dives.items():
             for required_field in ["title", "sourcePath"]:
                 require_nonempty(dive.get(required_field), f"dives.{key}.{required_field}")
-            require_file(Path(str(dive["sourcePath"])))
+            require_text_file(Path(str(dive["sourcePath"])))
             required_resources = dive.get("requiredResources")
             status = dive.get("status")
             if status is not None and status not in DIVE_STATUSES:
@@ -1641,6 +1641,15 @@ def require_nonempty(value: object, label: str) -> None:
 def require_file(path: Path) -> None:
     if not path.is_file():
         raise ValidationError(f"Required file not found: {path}")
+
+
+def require_text_file(path: Path) -> None:
+    """Check a file whose text is uploaded as it is, so a bad encoding fails here instead of mid-deploy."""
+    require_file(path)
+    try:
+        read_utf8(path)
+    except ValidationError as exc:
+        raise ValidationError(f"{exc}" + breaking_change("source-files-utf8")) from exc
 
 
 def require_within(path: Path, root: Path, label: str) -> Path:
